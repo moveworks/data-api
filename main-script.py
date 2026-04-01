@@ -396,6 +396,8 @@ class MoveworksDataPipeline:
                     CREATED_AT VARCHAR(16777216) COMMENT 'The timestamp of the first interaction in the conversation',
                     ROUTE VARCHAR(16777216) COMMENT 'Route/origin of the conversation - DM, Ticket, Channel, Notification',
                     PRIMARY_DOMAIN VARCHAR(16777216) COMMENT 'The main detected domain in the conversation',
+                    TYPE VARCHAR(16777216) COMMENT 'Type of the conversation - e.g. CONVERSATION_TYPE_COMMS_NOTIFICATION',
+                    DETAILS VARIANT COMMENT 'Details of the conversation (Json col) - campaign_id, campaign_name etc.',
                     LOAD_TIMESTAMP TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP() COMMENT 'Data load timestamp',
                     PRIMARY KEY (ID)
                 )
@@ -611,15 +613,30 @@ class MoveworksDataPipeline:
         df_transformed['LOAD_TIMESTAMP'] = current_timestamp
         
         if endpoint == 'conversations':
+            detail_cols = [col for col in df.columns if col.startswith('detail_')]
+            if detail_cols:
+                df_transformed['DETAILS'] = df[detail_cols].apply(
+                    lambda row: {col.replace('detail_', ''): row[col] for col in detail_cols if pd.notna(row[col])},
+                    axis=1
+                ).apply(lambda x: json.dumps(x) if x else None)
+            elif 'detail' in df.columns:
+                df_transformed['DETAILS'] = df['detail'].apply(
+                    lambda x: json.dumps(x) if x is not None and x != {} else None
+                )
+            else:
+                df_transformed['DETAILS'] = None
+
             column_mapping = {
                 'last_updated_time': 'LAST_UPDATED_AT',
                 'id': 'ID',
-                'user_id': 'USER_ID', 
+                'user_id': 'USER_ID',
                 'created_time': 'CREATED_AT',
                 'route': 'ROUTE',
-                'primary_domain': 'PRIMARY_DOMAIN'
+                'primary_domain': 'PRIMARY_DOMAIN',
+                'type': 'TYPE',
+                'DETAILS': 'DETAILS'
             }
-            
+
         elif endpoint == 'interactions':
             # Check what detail-related columns exist
             detail_cols = [col for col in df.columns if col.startswith('detail_')]
@@ -1052,9 +1069,24 @@ class MoveworksDataPipeline:
                     GROUP BY DATE(CT.CREATED_AT)
                 ) kb_success ON conv.activity_date = kb_success.activity_date
                 ORDER BY conv.activity_date DESC
+            """,
+
+            'V_TOTAL_NOTIFICATIONS': f"""
+                CREATE OR REPLACE VIEW {database}.{schema}.V_TOTAL_NOTIFICATIONS AS
+                SELECT
+                    COUNT(DISTINCT ID) AS total_notifications,
+                    DATE(CREATED_AT) AS notification_date,
+                    PRIMARY_DOMAIN,
+                    PARSE_JSON(DETAILS):campaign_name::STRING AS campaign_name,
+                    PARSE_JSON(DETAILS):campaign_id::STRING AS campaign_id
+                FROM {database}.{schema}.MOVEWORKS_CONVERSATIONS
+                WHERE TYPE = 'CONVERSATION_TYPE_COMMS_NOTIFICATION'
+                  AND CREATED_AT IS NOT NULL
+                GROUP BY DATE(CREATED_AT), PRIMARY_DOMAIN, campaign_name, campaign_id
+                ORDER BY notification_date DESC
             """
         }
-        
+
         return views
 
     def create_analytics_views(self, conn):
