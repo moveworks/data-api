@@ -396,6 +396,8 @@ class MoveworksDataPipeline:
                     CREATED_AT VARCHAR(16777216) COMMENT 'The timestamp of the first interaction in the conversation',
                     ROUTE VARCHAR(16777216) COMMENT 'Route/origin of the conversation - DM, Ticket, Channel, Notification',
                     PRIMARY_DOMAIN VARCHAR(16777216) COMMENT 'The main detected domain in the conversation',
+                    TYPE VARCHAR(16777216) COMMENT 'Type of the conversation - e.g. CONVERSATION_TYPE_COMMS_NOTIFICATION',
+                    DETAILS VARIANT COMMENT 'Details of the conversation (Json col) - campaign_id, campaign_name etc.',
                     LOAD_TIMESTAMP TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP() COMMENT 'Data load timestamp',
                     PRIMARY KEY (ID)
                 )
@@ -611,15 +613,30 @@ class MoveworksDataPipeline:
         df_transformed['LOAD_TIMESTAMP'] = current_timestamp
         
         if endpoint == 'conversations':
+            detail_cols = [col for col in df.columns if col.startswith('detail_')]
+            if detail_cols:
+                df_transformed['DETAILS'] = df[detail_cols].apply(
+                    lambda row: {col.replace('detail_', ''): row[col] for col in detail_cols if pd.notna(row[col])},
+                    axis=1
+                ).apply(lambda x: json.dumps(x) if x else None)
+            elif 'detail' in df.columns:
+                df_transformed['DETAILS'] = df['detail'].apply(
+                    lambda x: json.dumps(x) if x is not None and x != {} else None
+                )
+            else:
+                df_transformed['DETAILS'] = None
+
             column_mapping = {
                 'last_updated_time': 'LAST_UPDATED_AT',
                 'id': 'ID',
-                'user_id': 'USER_ID', 
+                'user_id': 'USER_ID',
                 'created_time': 'CREATED_AT',
                 'route': 'ROUTE',
-                'primary_domain': 'PRIMARY_DOMAIN'
+                'primary_domain': 'PRIMARY_DOMAIN',
+                'type': 'TYPE',
+                'DETAILS': 'DETAILS'
             }
-            
+
         elif endpoint == 'interactions':
             # Check what detail-related columns exist
             detail_cols = [col for col in df.columns if col.startswith('detail_')]
