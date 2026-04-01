@@ -1069,9 +1069,24 @@ class MoveworksDataPipeline:
                     GROUP BY DATE(CT.CREATED_AT)
                 ) kb_success ON conv.activity_date = kb_success.activity_date
                 ORDER BY conv.activity_date DESC
+            """,
+
+            'V_TOTAL_NOTIFICATIONS': f"""
+                CREATE OR REPLACE VIEW {database}.{schema}.V_TOTAL_NOTIFICATIONS AS
+                SELECT
+                    COUNT(DISTINCT ID) AS total_notifications,
+                    DATE(CREATED_AT) AS notification_date,
+                    PRIMARY_DOMAIN,
+                    PARSE_JSON(DETAILS):campaign_name::STRING AS campaign_name,
+                    PARSE_JSON(DETAILS):campaign_id::STRING AS campaign_id
+                FROM {database}.{schema}.MOVEWORKS_CONVERSATIONS
+                WHERE TYPE = 'CONVERSATION_TYPE_COMMS_NOTIFICATION'
+                  AND CREATED_AT IS NOT NULL
+                GROUP BY DATE(CREATED_AT), PRIMARY_DOMAIN, campaign_name, campaign_id
+                ORDER BY notification_date DESC
             """
         }
-        
+
         return views
 
     def create_analytics_views(self, conn):
