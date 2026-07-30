@@ -974,7 +974,7 @@ class MoveworksDataPipeline:
                     WHEN 'Unhelpful' THEN 2 
                     WHEN 'No feedback submitted' THEN 3 
                 END;
-            """",
+            """,
 
             'V_TOTAL_INTERACTIONS': f"""
                 CREATE OR REPLACE VIEW {database}.{schema}.V_TOTAL_INTERACTIONS AS
