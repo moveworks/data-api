@@ -16,7 +16,7 @@ This pipeline provides:
 ## 📋 Prerequisites
 
 ### System Requirements
-- Python 3.8 or higher
+- Python 3.10 or higher
 - Network access to Moveworks API and Snowflake
 
 ### Python Dependencies
