@@ -1,0 +1,45 @@
+# Daily Data API sync to Snowflake on GitHub Actions.
+# Copy this file to .github/workflows/sync.yml in your copy of this repository
+# and add these repository secrets:
+#   MOVEWORKS_DATA_API_CLIENT_ID, MOVEWORKS_DATA_API_CLIENT_SECRET
+#   SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER, SNOWFLAKE_PASSWORD, SNOWFLAKE_ROLE,
+#   SNOWFLAKE_WAREHOUSE, SNOWFLAKE_DATABASE, SNOWFLAKE_SCHEMA
+# Use Snowflake (or another persistent sink) here. A DuckDB file on a runner
+# is discarded when the job ends.
+name: Moveworks Data API sync
+
+on:
+  schedule:
+    - cron: "47 23 * * *"  # nightly, UTC, after the daily refresh; 72-hour overlap
+    # Optional: every 4 hours with a 24-hour overlap. Uncomment to enable.
+    # - cron: "17 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: moveworks-data-api-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[snowflake]'
+      - run: moveworks-data-api sync
+        env:
+          MOVEWORKS_DATA_API_REGION: us
+          MOVEWORKS_DATA_API_OVERLAP_HOURS: ${{ github.event.schedule == '17 */4 * * *' && '24' || '72' }}
+          MOVEWORKS_DATA_API_CLIENT_ID: ${{ secrets.MOVEWORKS_DATA_API_CLIENT_ID }}
+          MOVEWORKS_DATA_API_CLIENT_SECRET: ${{ secrets.MOVEWORKS_DATA_API_CLIENT_SECRET }}
+          MOVEWORKS_DATA_API_SINK: snowflake
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
+          SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+          SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}

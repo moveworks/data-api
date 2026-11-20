@@ -1,0 +1,10 @@
+# Times are UTC. Set CRON_TZ or convert them if your cron does not run in UTC.
+# Run crontab -e and add these lines with your paths; this keeps your existing entries.
+# Each line creates logs/ before writing to it.
+
+# Nightly sync after the daily refresh, with the default 72-hour overlap.
+47 23 * * * cd /opt/data-api && mkdir -p logs && .venv/bin/moveworks-data-api sync --env-file .env >> logs/sync.log 2>&1
+
+# Optional: every 4 hours with a 24-hour overlap, to pick up each day's data
+# sooner after it lands. Keep the nightly run; it re-reads the longer overlap.
+# 17 */4 * * * cd /opt/data-api && mkdir -p logs && MOVEWORKS_DATA_API_OVERLAP_HOURS=24 .venv/bin/moveworks-data-api sync --env-file .env >> logs/sync.log 2>&1
