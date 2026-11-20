@@ -1,0 +1,173 @@
+"""Command line entry point: ``moveworks-data-api <command>``."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from .client import DataApiClient, DataApiError
+from .config import ConfigError, load_config
+from .schema import DEFAULT_ENTITY_ORDER
+from .sinks import open_sink
+from .sinks.duckdb_sink import DuckDBSink
+from .sync import SQL_DIR, apply_views, load_sample, run_sync
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+
+
+def _env_file(path: str | None) -> str | None:
+    if path and not Path(path).is_file():
+        raise ConfigError(f"Env file not found: {path}")
+    return path
+
+
+def _print_table(columns: list[str], rows: list[tuple], limit: int) -> None:
+    shown = [tuple("" if v is None else str(v) for v in row) for row in rows[:limit]]
+    widths = [min(60, max([len(c)] + [len(r[i]) for r in shown])) for i, c in enumerate(columns)]
+    print("  ".join(c.ljust(w)[:w] for c, w in zip(columns, widths, strict=True)))
+    print("  ".join("-" * w for w in widths))
+    for row in shown:
+        print("  ".join(v.ljust(w)[:w] for v, w in zip(row, widths, strict=True)))
+    if len(rows) > limit:
+        print(f"... {len(rows) - limit} more rows")
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    config = load_config(_env_file(args.env_file))
+    client = DataApiClient(config)
+    sink = open_sink(config)
+    try:
+        result = run_sync(
+            client,
+            sink,
+            entities=args.entities,
+            overlap_hours=config.overlap_hours,
+            reconcile=args.reconcile,
+        )
+    finally:
+        sink.close()
+    for e in result.entities:
+        line = f"{e.entity:<17} {e.status:<8} fetched={e.rows_fetched} merged={e.rows_merged}"
+        if e.api_count is not None:
+            line += f" api_count={e.api_count}"
+        if e.missing_days:
+            line += f"\n    days with no interactions: {', '.join(d.isoformat() for d in e.missing_days)}"
+        if e.error:
+            line += f"\n    {e.error}"
+        print(line)
+    print(f"run {result.run_id}: {'success' if result.ok else 'FAILED'} ({client.request_count} requests)")
+    return 0 if result.ok else 1
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    config = load_config(_env_file(args.env_file), require_credentials=False)
+    sink = open_sink(config)
+    try:
+        sink.setup()
+        cols, rows = sink.query("SELECT entity, watermark, updated_at FROM sync_state ORDER BY entity")
+        _print_table(cols, rows, 50)
+        print()
+        cols, rows = sink.query(
+            "SELECT run_id, entity, status, started_at, rows_fetched, rows_merged, missing_days, error "
+            "FROM sync_runs ORDER BY started_at DESC LIMIT 20"
+        )
+        _print_table(cols, rows, 20)
+    finally:
+        sink.close()
+    return 0
+
+
+def cmd_query(args: argparse.Namespace) -> int:
+    config = load_config(_env_file(args.env_file), require_credentials=False)
+    sink = DuckDBSink(args.duckdb_path) if args.duckdb_path else open_sink(config)
+    try:
+        if isinstance(sink, DuckDBSink):
+            # A DuckDB file that has not been synced yet has no tables or views.
+            sink.setup()
+            apply_views(sink, SQL_DIR)
+        cols, rows = sink.query(Path(args.sql_file).read_text(encoding="utf-8").strip().rstrip(";"))
+        _print_table(cols, rows, args.limit)
+    finally:
+        sink.close()
+    return 0
+
+
+def cmd_views(args: argparse.Namespace) -> int:
+    config = load_config(_env_file(args.env_file), require_credentials=False)
+    sink = open_sink(config)
+    try:
+        sink.setup()
+        apply_views(sink, SQL_DIR)
+    finally:
+        sink.close()
+    print("Tables and views are up to date.")
+    return 0
+
+
+def cmd_load_sample(args: argparse.Namespace) -> int:
+    sink = DuckDBSink(args.duckdb_path)
+    try:
+        result = load_sample(sink, Path(args.sample_dir))
+    finally:
+        sink.close()
+    for e in result.entities:
+        print(f"{e.entity:<17} {e.rows_merged} rows")
+    print(f"Loaded synthetic sample data into {args.duckdb_path}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="moveworks-data-api", description=__doc__)
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def with_env(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        p.add_argument(
+            "--env-file", help="KEY=value file with settings; environment variables take precedence"
+        )
+        return p
+
+    p = with_env(sub.add_parser("sync", help="incremental sync of every entity"))
+    p.add_argument("--entities", nargs="+", choices=DEFAULT_ENTITY_ORDER, help="subset of entities")
+    p.add_argument("--reconcile", action="store_true", help="compare row counts with $count")
+    p.set_defaults(func=cmd_sync)
+
+    p = with_env(sub.add_parser("status", help="watermarks and recent runs"))
+    p.set_defaults(func=cmd_status)
+
+    p = with_env(sub.add_parser("views", help="create tables and (re)create views"))
+    p.set_defaults(func=cmd_views)
+
+    p = with_env(sub.add_parser("query", help="run a SQL file and print the result"))
+    p.add_argument("sql_file")
+    p.add_argument("--duckdb-path", help="query this DuckDB file instead of the configured sink")
+    p.add_argument("--limit", type=int, default=25)
+    p.set_defaults(func=cmd_query)
+
+    p = sub.add_parser("load-sample", help="load synthetic sample data into a DuckDB file")
+    p.add_argument("--duckdb-path", default="sample.duckdb")
+    p.add_argument("--sample-dir", default=str(REPO_DIR / "sample_data"))
+    p.set_defaults(func=cmd_load_sample)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    # urllib3 debug logs include full request lines; keep them quiet.
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+    try:
+        return args.func(args)
+    except (ConfigError, DataApiError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
