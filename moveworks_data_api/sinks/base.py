@@ -37,6 +37,9 @@ class RunRecord:
 class Sink(ABC):
     dialect: str
 
+    def begin_run(self, run_id: str) -> None:  # noqa: B027
+        """Called once at the start of a sync with its run ID. Optional."""
+
     @abstractmethod
     def setup(self) -> None:
         """Create tables if they do not exist. Never drops data."""

@@ -2,7 +2,12 @@
 
 The five Data API v1 entities, as stored by this pipeline. Column names match the API field names. The [data dictionary](https://docs.moveworks.com/ai-assistant/data-api) on docs.moveworks.com is the reference for field meanings.
 
-Types below are the stored types: `string`, `boolean`, `timestamp` (UTC, no time zone) and `json` (DuckDB `JSON`, Snowflake `VARIANT`). Every table also has `_loaded_at`, the time the row was last written by the pipeline.
+Types below are the stored types: `string`, `boolean`, `timestamp` (UTC, no time zone) and `json` (DuckDB `JSON`, Snowflake `VARIANT`, Parquet string with the JSON logical type). Every table also has:
+
+- `_loaded_at`: when the pipeline last wrote the row.
+- `_raw`: the full API record as JSON, when raw landing is on (`MOVEWORKS_DATA_API_KEEP_RAW`, on by default for the Parquet sink). It keeps fields this pipeline does not have columns for yet, so you can rebuild tables from it later. NULL when raw landing is off.
+
+With `MOVEWORKS_DATA_API_PII=hash` or `drop`, `users.first_name`, `last_name` and `email_addr` are hashed or emptied before they are stored, in the columns and in `_raw`. See [configuration](configuration.md#personal-data).
 
 ## Relationships
 
@@ -25,7 +30,7 @@ Join rules:
 - Join `plugin_resources` to `plugin_calls` with a LEFT JOIN on `plugin_call_id`. Use `conversation_id` when `plugin_call_id` or `interaction_id` is NULL.
 - Every entity carries `user_id`; join to `users.id`.
 - The API window is 30 days, so a conversation that started near the edge of your first sync can be missing its earliest interactions. Joins across that edge come up short; this goes away as history builds up.
-- New fields can appear in the API at any time. The loader ignores fields it does not know; inside `detail`, every key is kept, so add new keys to the views in `sql/<dialect>/views.sql`.
+- New fields can appear in the API at any time. The loader logs a warning naming any top-level field it has no column for, and keeps it in `_raw` when raw landing is on; add it to `moveworks_data_api/schema.py` to get a column. Inside `detail`, every key is kept, so add new keys to the views in [`sql/views/01_tables.sql`](../sql/views/01_tables.sql).
 
 ## conversations
 
@@ -110,6 +115,16 @@ Join rules:
 | `last_updated_time` | timestamp | Watermark column |
 
 Users have no department, location or role fields. Bring those from your own systems.
+
+## Views
+
+The views are written once in [`sql/views/`](../sql/views) and rendered for DuckDB or Snowflake when the pipeline applies them (`moveworks-data-api views --print --dialect snowflake` prints them).
+
+| View | Contents |
+|---|---|
+| `v_users`, `v_conversations`, `v_interactions`, `v_plugin_calls`, `v_plugin_resources` | One per table, with `detail` keys as columns (`detail_<key>`) and `v_plugin_calls.outcome` |
+| `v_user_turns`, `v_feedback` | Typed user questions; Helpful and Unhelpful signals tied to the question they rate |
+| `fact_conversations`, `fact_interactions`, `fact_plugin_calls`, `fact_plugin_resources`, `dim_users`, `dim_plugin`, `dim_date` | Star schema for Power BI and other BI tools. See the README section on Power BI |
 
 ## Pipeline tables
 

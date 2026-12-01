@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 from moveworks_data_api.client import DataApiError, Page
+from moveworks_data_api.schema import ENTITIES
 from moveworks_data_api.sinks.duckdb_sink import DuckDBSink
 from moveworks_data_api.sync import incremental_filter, run_sync
 
@@ -52,9 +53,9 @@ def table(sink, sql):
 
 
 def test_incremental_filter():
-    assert incremental_filter(None, 48) is None
+    assert incremental_filter(ENTITIES["interactions"], None, 48) is None
     assert (
-        incremental_filter(datetime(2026, 11, 10, 3, 41, 22), 48)
+        incremental_filter(ENTITIES["interactions"], datetime(2026, 11, 10, 3, 41, 22), 48)
         == "last_updated_time ge '2026-11-08T03:41:22Z'"
     )
 

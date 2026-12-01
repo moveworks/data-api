@@ -11,8 +11,11 @@ from .client import DataApiClient, DataApiError
 from .config import ConfigError, load_config
 from .schema import DEFAULT_ENTITY_ORDER
 from .sinks import open_sink
+from .sinks.base import Sink
 from .sinks.duckdb_sink import DuckDBSink
-from .sync import SQL_DIR, apply_views, load_sample, run_sync
+from .sinks.parquet_sink import ParquetSink
+from .sync import SQL_DIR, LoadOptions, apply_views, load_sample, run_sync
+from .views import DIALECTS, render_all
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 
@@ -45,6 +48,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
             entities=args.entities,
             overlap_hours=config.overlap_hours,
             reconcile=args.reconcile,
+            options=LoadOptions.from_config(config),
         )
     finally:
         sink.close()
@@ -79,14 +83,18 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _open_for_reading(sink: Sink) -> Sink:
+    """Create local tables and views before reading: a Parquet lake has none, nor does a new DuckDB file."""
+    if isinstance(sink, ParquetSink | DuckDBSink):
+        sink.setup()
+        apply_views(sink, SQL_DIR)
+    return sink
+
+
 def cmd_query(args: argparse.Namespace) -> int:
     config = load_config(_env_file(args.env_file), require_credentials=False)
-    sink = DuckDBSink(args.duckdb_path) if args.duckdb_path else open_sink(config)
+    sink = _open_for_reading(DuckDBSink(args.duckdb_path) if args.duckdb_path else open_sink(config))
     try:
-        if isinstance(sink, DuckDBSink):
-            # A DuckDB file that has not been synced yet has no tables or views.
-            sink.setup()
-            apply_views(sink, SQL_DIR)
         cols, rows = sink.query(Path(args.sql_file).read_text(encoding="utf-8").strip().rstrip(";"))
         _print_table(cols, rows, args.limit)
     finally:
@@ -95,6 +103,9 @@ def cmd_query(args: argparse.Namespace) -> int:
 
 
 def cmd_views(args: argparse.Namespace) -> int:
+    if args.print:
+        print(render_all(args.dialect or "duckdb"))
+        return 0
     config = load_config(_env_file(args.env_file), require_credentials=False)
     sink = open_sink(config)
     try:
@@ -107,14 +118,16 @@ def cmd_views(args: argparse.Namespace) -> int:
 
 
 def cmd_load_sample(args: argparse.Namespace) -> int:
-    sink = DuckDBSink(args.duckdb_path)
+    target = args.parquet_root or args.duckdb_path
+    sink: Sink = ParquetSink(args.parquet_root) if args.parquet_root else DuckDBSink(args.duckdb_path)
+    options = LoadOptions(keep_raw=bool(args.parquet_root))
     try:
-        result = load_sample(sink, Path(args.sample_dir))
+        result = load_sample(sink, Path(args.sample_dir), options=options)
     finally:
         sink.close()
     for e in result.entities:
         print(f"{e.entity:<17} {e.rows_merged} rows")
-    print(f"Loaded synthetic sample data into {args.duckdb_path}")
+    print(f"Loaded synthetic sample data into {target}")
     return 0
 
 
@@ -138,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_status)
 
     p = with_env(sub.add_parser("views", help="create tables and (re)create views"))
+    p.add_argument("--print", action="store_true", help="print the view SQL instead of applying it")
+    p.add_argument("--dialect", choices=DIALECTS, help="database to render the SQL for, with --print")
     p.set_defaults(func=cmd_views)
 
     p = with_env(sub.add_parser("query", help="run a SQL file and print the result"))
@@ -146,8 +161,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=25)
     p.set_defaults(func=cmd_query)
 
-    p = sub.add_parser("load-sample", help="load synthetic sample data into a DuckDB file")
+    p = sub.add_parser("load-sample", help="load synthetic sample data into a DuckDB file or Parquet folder")
     p.add_argument("--duckdb-path", default="sample.duckdb")
+    p.add_argument("--parquet-root", help="write Parquet lake files under this folder instead")
     p.add_argument("--sample-dir", default=str(REPO_DIR / "sample_data"))
     p.set_defaults(func=cmd_load_sample)
 

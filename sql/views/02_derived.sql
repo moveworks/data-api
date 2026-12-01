@@ -1,4 +1,4 @@
--- Derived views shared by both dialects. Applied after sql/<dialect>/views.sql.
+-- Derived views shared by both databases. Applied after 01_tables.sql.
 
 -- A user turn is a typed question or request. Plugin calls point at it through
 -- plugin_calls.interaction_id, and bot replies and follow-ups point at it

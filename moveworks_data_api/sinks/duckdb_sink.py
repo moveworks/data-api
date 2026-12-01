@@ -8,7 +8,7 @@ from typing import Any
 
 import duckdb
 
-from ..schema import BOOLEAN, ENTITIES, JSON, STRING, TIMESTAMP, WATERMARK_COLUMN, Entity
+from ..schema import BOOLEAN, ENTITIES, JSON, RAW_COLUMN, STRING, TIMESTAMP, Entity
 from .base import RunRecord, Sink, split_sql
 
 _TYPES = {STRING: "VARCHAR", BOOLEAN: "BOOLEAN", TIMESTAMP: "TIMESTAMP", JSON: "JSON"}
@@ -47,16 +47,18 @@ def _stage(entity: Entity) -> str:
 class DuckDBSink(Sink):
     dialect = "duckdb"
 
-    def __init__(self, path: str = "moveworks_data_api.duckdb"):
+    def __init__(self, path: str = "moveworks_data_api.duckdb", read_only: bool = False):
         self.path = path
-        self.con = duckdb.connect(path)
+        self.con = duckdb.connect(path, read_only=read_only)
 
     def setup(self) -> None:
         for entity in ENTITIES.values():
-            cols = ",\n    ".join(f"{c.name} {_TYPES[c.kind]}" for c in entity.columns)
+            cols = ",\n    ".join(f"{c.name} {_TYPES[c.kind]}" for c in entity.stored_columns)
             self.con.execute(
                 f"CREATE TABLE IF NOT EXISTS {entity.table} (\n    {cols},\n    _loaded_at TIMESTAMP\n)"
             )
+            raw = f"{RAW_COLUMN.name} {_TYPES[RAW_COLUMN.kind]}"
+            self.con.execute(f"ALTER TABLE {entity.table} ADD COLUMN IF NOT EXISTS {raw}")
         self.con.execute(STATE_DDL)
         self.con.execute(RUNS_DDL)
 
@@ -67,18 +69,19 @@ class DuckDBSink(Sink):
     def start_stage(self, entity: Entity) -> None:
         self.con.execute(f"DROP TABLE IF EXISTS {_stage(entity)}")
         self.con.execute(
-            f"CREATE TEMP TABLE {_stage(entity)} AS SELECT * EXCLUDE (_loaded_at) FROM {entity.table} LIMIT 0"
+            f"CREATE TEMP TABLE {_stage(entity)} AS "
+            f"SELECT {', '.join(c.name for c in entity.stored_columns)} FROM {entity.table} LIMIT 0"
         )
 
     def stage_rows(self, entity: Entity, rows: Sequence[tuple[Any, ...]]) -> None:
         if not rows:
             return
-        placeholders = ", ".join("?" for _ in entity.columns)
+        placeholders = ", ".join("?" for _ in entity.stored_columns)
         self.con.executemany(f"INSERT INTO {_stage(entity)} VALUES ({placeholders})", list(rows))
 
     def commit_stage(self, entity: Entity, watermark: datetime | None) -> int:
-        stage, table, wm = _stage(entity), entity.table, WATERMARK_COLUMN
-        cols = ", ".join(entity.column_names)
+        stage, table, wm = _stage(entity), entity.table, entity.cursor
+        cols = ", ".join(c.name for c in entity.stored_columns)
         con = self.con
         con.execute("BEGIN TRANSACTION")
         try:
