@@ -27,6 +27,9 @@ moveworks-data-api = "moveworks_data_api.cli:main"
 [tool.setuptools.packages.find]
 include = ["moveworks_data_api*"]
 
+[tool.setuptools.package-data]
+moveworks_data_api = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

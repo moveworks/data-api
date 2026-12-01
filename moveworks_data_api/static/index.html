@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moveworks Data API dashboard</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-name">Moveworks Data API</span>
+    <span class="source" id="source"></span>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Views"></nav>
+</header>
+<form class="filters" id="filters" aria-label="Filters">
+  <div class="presets" id="presets" role="group" aria-label="Date range presets"></div>
+  <label>From <input type="date" name="start"></label>
+  <label>To <input type="date" name="end"></label>
+  <label>Platform <select name="platform"></select></label>
+  <label>Route <select name="route"></select></label>
+  <label>Domain <select name="domain"></select></label>
+  <label id="assistant-filter">Assistant <select name="assistant"></select></label>
+  <button type="button" class="link-button" id="clear-filters">Clear filters</button>
+</form>
+<main id="view" tabindex="-1"></main>
+<div id="tip" role="tooltip"></div>
+<script src="/app.js"></script>
+</body>
+</html>
