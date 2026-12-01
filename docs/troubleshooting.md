@@ -40,7 +40,7 @@ To continue, accept the gap: `moveworks-data-api sync --env-file .env --accept-g
 
 ## Duplicates
 
-The table holds one row per `id`. The loader dedupes within each batch and across runs, keeping the row with the greatest `last_updated_time`. If you load the raw JSON elsewhere, do the same.
+DuckDB and Snowflake tables hold one row per `id`. The loader dedupes within each batch and across runs, keeping the row with the greatest `last_updated_time`. If you load the raw JSON elsewhere, do the same. Parquet lake files can hold several versions of a record; see the dedup rule in [how-it-works.md](how-it-works.md#how-each-sink-commits).
 
 ## NULLs where you expected values
 

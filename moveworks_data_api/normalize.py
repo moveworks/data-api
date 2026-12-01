@@ -7,10 +7,14 @@ Rules applied to every value before it is stored:
   values, not data, and treating them as NULL keeps counts and joins honest.
 * JSON fields (``detail``, ``external_ids``) are stored as JSON text, unchanged.
 * Timestamps are parsed as UTC and stored without a time zone.
+
+Personal data in entities with ``Entity.pii_columns`` can be kept, hashed or
+dropped before anything is stored, including the raw record.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -105,3 +109,66 @@ _CONVERTERS = {STRING: _string, BOOLEAN: _boolean, TIMESTAMP: parse_timestamp, J
 def normalize_record(entity: Entity, record: dict[str, Any]) -> tuple[Any, ...]:
     """Return one row in ``entity.columns`` order. Unknown keys are ignored."""
     return tuple(_CONVERTERS[col.kind](record.get(col.name)) for col in entity.columns)
+
+
+_PERSON_NAME_KEY = re.compile(
+    r"^(?:(?:first|last|middle|full|display|given|family|preferred)_name|nickname"
+    r"|(?:manager|user|employee|contact)(?:_[a-z]+)*_name)$"
+)
+_EMAIL_KEY = re.compile(r"^(?:e?mail|email_addr(?:ess)?|[a-z_]+_email)$")
+_EMAIL_VALUE = re.compile(r"^[^@\s/:]+@[^@\s/:]+\.[^@\s/:]+$")
+
+
+def _snake(key: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower()
+
+
+def _is_email(text: str) -> bool:
+    return bool(_EMAIL_VALUE.match(text.strip()))
+
+
+def hash_pii(column: str, value: Any, salt: str) -> str:
+    """Salted SHA-256 hex of a value. Emails are trimmed and lowercased first so they join across systems.
+
+    Only spaces are trimmed, as SQL TRIM does in DuckDB and Snowflake, so the documented recipe matches.
+    """
+    text = str(value).strip(" ")
+    if column == "email_addr" or _is_email(text):
+        text = text.lower()
+    return hashlib.sha256(f"{salt}{text}".encode()).hexdigest()
+
+
+def _is_personal(key: str | None, parent: str | None, value: str) -> bool:
+    if key is None:
+        return False
+    if _PERSON_NAME_KEY.match(key) or _EMAIL_KEY.match(key):
+        return True
+    # Identity system IDs are often emails or UPNs; other IDs there are kept for joins.
+    return parent == "external_ids" and key == "external_id" and _is_email(value)
+
+
+def _protect(value: Any, key: str | None, parent: str | None, mode: str, salt: str) -> Any:
+    if isinstance(value, dict):
+        return {k: _protect(v, _snake(k), key, mode, salt) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_protect(v, key, parent, mode, salt) for v in value]
+    if not isinstance(value, str) or value == "" or not _is_personal(key, parent, value):
+        return value
+    return None if mode == "drop" else hash_pii(key or "", value, salt)
+
+
+def protect_pii(entity: Entity, record: dict[str, Any], mode: str, salt: str | None = None) -> dict[str, Any]:
+    """Return the record with personal data kept (``keep``), hashed (``hash``) or set to NULL (``drop``).
+
+    For entities with personal data columns, at any depth: person name keys (``first_name``,
+    ``display_name``, ``manager_name`` and the like), email keys (``email``, ``mail``,
+    ``email_addr``, ``*_email``) and email-shaped ``external_ids[].external_id`` values. So name
+    and email fields the schema does not know yet never reach ``_raw`` in clear.
+    """
+    if mode == "keep" or not entity.pii_columns:
+        return record
+    return _protect(record, None, None, mode, salt or "")
+
+
+def raw_json(record: dict[str, Any]) -> str:
+    return json.dumps(record, separators=(",", ":"), sort_keys=True)

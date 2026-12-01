@@ -1,7 +1,7 @@
 -- 02 Content gaps
 -- Which questions went to knowledge search and got nothing useful back, and in
 -- which domains and topics?
---   failed:       the knowledge plugin call failed or found nothing (served = false,
+--   unsuccessful: the knowledge plugin was considered but not served (served = false,
 --                 the docs' knowledge-gap definition)
 --   no_resources: no plugin resources were recorded for the call
 --   none_cited:   resources came back but none were cited in the answer
@@ -26,7 +26,7 @@ gaps AS (
     SELECT
         pc.interaction_id,
         CASE
-            WHEN pc.outcome = 'failed' THEN 'failed'
+            WHEN pc.outcome = 'unsuccessful' THEN 'unsuccessful'
             WHEN r.plugin_call_id IS NULL THEN 'no_resources'
             WHEN r.cited = 0 THEN 'none_cited'
         END AS gap_reason
@@ -38,7 +38,7 @@ SELECT
     COALESCE(t.detail_domain, '(none)') AS domain,
     COALESCE(t.detail_entity, '(none)') AS topic,
     COUNT(DISTINCT g.interaction_id) AS gap_questions,
-    SUM(CASE WHEN g.gap_reason = 'failed' THEN 1 ELSE 0 END) AS failed,
+    SUM(CASE WHEN g.gap_reason = 'unsuccessful' THEN 1 ELSE 0 END) AS unsuccessful,
     SUM(CASE WHEN g.gap_reason = 'no_resources' THEN 1 ELSE 0 END) AS no_resources,
     SUM(CASE WHEN g.gap_reason = 'none_cited' THEN 1 ELSE 0 END) AS none_cited,
     ANY_VALUE(t.detail_content) AS example_question

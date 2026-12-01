@@ -32,6 +32,10 @@ REGIONS: dict[str, str] = {
 
 DEFAULT_REQUESTS_PER_MINUTE = 100
 DEFAULT_OVERLAP_HOURS = 72
+SINKS = ("duckdb", "snowflake", "parquet")
+PII_MODES = ("keep", "hash", "drop")
+TRUE_VALUES = ("1", "true", "yes", "on")
+FALSE_VALUES = ("0", "false", "no", "off")
 
 
 class ConfigError(ValueError):
@@ -69,6 +73,11 @@ class Config:
     sink: str = "duckdb"
     duckdb_path: str = "moveworks_data_api.duckdb"
     snowflake: dict[str, str] = field(default_factory=dict, repr=False)
+    lake_root: str | None = None
+    lake: dict[str, str] = field(default_factory=dict, repr=False)
+    keep_raw: bool = False
+    pii: str = "keep"
+    pii_salt: str | None = field(default=None, repr=False)
 
     @property
     def auth_mode(self) -> str:
@@ -127,8 +136,24 @@ def load_config(
         raise ConfigError(f"{PREFIX}OVERLAP_HOURS must not be negative.")
 
     sink = (get("SINK", "duckdb") or "duckdb").lower()
-    if sink not in ("duckdb", "snowflake"):
-        raise ConfigError(f"{PREFIX}SINK must be 'duckdb' or 'snowflake'.")
+    if sink not in SINKS:
+        raise ConfigError(f"{PREFIX}SINK must be one of: {', '.join(SINKS)}.")
+    lake_root = get("LAKE_ROOT")
+    if sink == "parquet" and not lake_root:
+        raise ConfigError(
+            f"{PREFIX}SINK=parquet needs {PREFIX}LAKE_ROOT (a folder, or s3://, gs:// or az:// URL)."
+        )
+
+    keep_raw_text = (get("KEEP_RAW", "true" if sink == "parquet" else "false") or "").lower()
+    if keep_raw_text not in TRUE_VALUES + FALSE_VALUES:
+        raise ConfigError(f"{PREFIX}KEEP_RAW must be true or false.")
+
+    pii = (get("PII", "keep") or "keep").lower()
+    if pii not in PII_MODES:
+        raise ConfigError(f"{PREFIX}PII must be one of: {', '.join(PII_MODES)}.")
+    pii_salt = get("PII_SALT")
+    if pii == "hash" and not pii_salt:
+        raise ConfigError(f"{PREFIX}PII=hash needs {PREFIX}PII_SALT, a secret you keep the same across runs.")
 
     snowflake = {
         key[len("SNOWFLAKE_") :].lower(): value
@@ -147,4 +172,13 @@ def load_config(
         sink=sink,
         duckdb_path=get("DUCKDB_PATH", "moveworks_data_api.duckdb") or "moveworks_data_api.duckdb",
         snowflake=snowflake,
+        lake_root=lake_root.rstrip("/") if lake_root else None,
+        lake={
+            key[len(PREFIX + "LAKE_") :].lower(): value
+            for key, value in env.items()
+            if key.startswith(PREFIX + "LAKE_") and key != PREFIX + "LAKE_ROOT" and value != ""
+        },
+        keep_raw=keep_raw_text in TRUE_VALUES,
+        pii=pii,
+        pii_salt=pii_salt,
     )

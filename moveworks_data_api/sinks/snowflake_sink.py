@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from ..config import ConfigError
-from ..schema import BOOLEAN, ENTITIES, JSON, STRING, TIMESTAMP, WATERMARK_COLUMN, Entity
+from ..schema import BOOLEAN, ENTITIES, JSON, RAW_COLUMN, STRING, TIMESTAMP, Entity
 from .base import RunRecord, Sink, split_sql
 
 _TYPES = {STRING: "VARCHAR", BOOLEAN: "BOOLEAN", TIMESTAMP: "TIMESTAMP_NTZ", JSON: "VARIANT"}
@@ -60,10 +60,12 @@ class SnowflakeSink(Sink):
 
     def setup(self) -> None:
         for entity in ENTITIES.values():
-            cols = ",\n    ".join(f"{c.name} {_TYPES[c.kind]}" for c in entity.columns)
+            cols = ",\n    ".join(f"{c.name} {_TYPES[c.kind]}" for c in entity.stored_columns)
             self._exec(
                 f"CREATE TABLE IF NOT EXISTS {entity.table} (\n    {cols},\n    _loaded_at TIMESTAMP_NTZ\n)"
             )
+            raw = f"{RAW_COLUMN.name} {_TYPES[RAW_COLUMN.kind]}"
+            self._exec(f"ALTER TABLE {entity.table} ADD COLUMN IF NOT EXISTS {raw}")
         self._exec(
             "CREATE TABLE IF NOT EXISTS sync_state ("
             "entity VARCHAR, watermark TIMESTAMP_NTZ, updated_at TIMESTAMP_NTZ)"
@@ -81,24 +83,25 @@ class SnowflakeSink(Sink):
         return row[0] if row else None
 
     def start_stage(self, entity: Entity) -> None:
-        cols = ", ".join(f"{c.name} {_STAGE_TYPES[c.kind]}" for c in entity.columns)
+        cols = ", ".join(f"{c.name} {_STAGE_TYPES[c.kind]}" for c in entity.stored_columns)
         self._exec(f"CREATE OR REPLACE TEMPORARY TABLE {_stage(entity)} ({cols})")
 
     def stage_rows(self, entity: Entity, rows: Sequence[tuple[Any, ...]]) -> None:
         if not rows:
             return
-        placeholders = ", ".join("%s" for _ in entity.columns)
+        placeholders = ", ".join("%s" for _ in entity.stored_columns)
         cur = self.con.cursor()
         cur.executemany(f"INSERT INTO {_stage(entity)} VALUES ({placeholders})", list(rows))
 
     def merge_sql(self, entity: Entity) -> str:
-        wm = WATERMARK_COLUMN
+        wm = entity.cursor
+        names = [c.name for c in entity.stored_columns]
         source_cols = ", ".join(
-            f"PARSE_JSON({c.name}) AS {c.name}" if c.kind == JSON else c.name for c in entity.columns
+            f"PARSE_JSON({c.name}) AS {c.name}" if c.kind == JSON else c.name for c in entity.stored_columns
         )
-        updates = ", ".join(f"{c} = s.{c}" for c in entity.column_names if c != "id")
-        insert_cols = ", ".join(entity.column_names)
-        insert_vals = ", ".join(f"s.{c}" for c in entity.column_names)
+        updates = ", ".join(f"{c} = s.{c}" for c in names if c != "id")
+        insert_cols = ", ".join(names)
+        insert_vals = ", ".join(f"s.{c}" for c in names)
         return f"""
 MERGE INTO {entity.table} t
 USING (

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "moveworks-data-api"
 version = "0.1.0"
-description = "Reference pipeline for the Moveworks Data API: incremental sync to DuckDB or Snowflake, plus analysis queries."
+description = "Reference pipeline for the Moveworks Data API: incremental sync to DuckDB, Snowflake or Parquet, plus analysis queries."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -16,6 +16,9 @@ dependencies = [
 
 [project.optional-dependencies]
 snowflake = ["snowflake-connector-python>=3.6"]
+gcs = ["gcsfs>=2024.3.1"]
+azure = ["adlfs>=2024.4.1"]
+emulators = ["fakesnow>=0.13", "snowflake-connector-python>=3.6", "adlfs>=2024.4.1", "gcsfs>=2024.3.1"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
