@@ -15,6 +15,7 @@ import duckdb
 
 from .client import DataApiClient, DataApiError
 from .config import ConfigError, load_config
+from .dashboard import Dashboard, make_server
 from .schema import DEFAULT_ENTITY_ORDER
 from .sinks import open_sink
 from .sinks.base import Sink
@@ -210,6 +211,40 @@ def cmd_load_sample(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    sink: Sink
+    if args.sample:
+        sink = DuckDBSink(":memory:")
+        load_sample(sink, Path(args.sample_dir))
+        source = "Synthetic sample data"
+    elif args.parquet_root:
+        config = load_config(_env_file(args.env_file), require_credentials=False)
+        sink = ParquetSink(args.parquet_root, config.lake)
+        sink.setup()
+        apply_views(sink, SQL_DIR)
+        source = args.parquet_root
+    else:
+        config = load_config(_env_file(args.env_file), require_credentials=False)
+        path = args.duckdb_path or config.duckdb_path
+        sink = _open_synced_duckdb(path)
+        source = Path(path).name
+    try:
+        server = make_server(Dashboard(sink), args.port, source)
+    except OSError as exc:
+        sink.close()
+        raise ConfigError(f"Could not listen on port {args.port}: {exc}") from exc
+    host, port = server.server_address[:2]
+    print(f"Dashboard for {source}: http://{host}:{port}/  (Ctrl+C to stop)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        sink.close()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moveworks-data-api", description=DESCRIPTION)
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -264,6 +299,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sample-dir", default=str(REPO_DIR / "sample_data"))
     p.set_defaults(func=cmd_load_sample)
 
+    p = with_env(add_parser("dashboard", help="local stats page over the DuckDB file"))
+    p.add_argument("--duckdb-path", help="DuckDB file to read instead of the configured one")
+    p.add_argument("--parquet-root", help="read a Parquet lake (folder or s3://, gs://, az:// URL) instead")
+    p.add_argument("--sample", action="store_true", help="load the synthetic sample data in memory instead")
+    p.add_argument("--sample-dir", default=str(REPO_DIR / "sample_data"))
+    p.add_argument("--port", type=int, default=8050)
+    p.set_defaults(func=cmd_dashboard)
     return parser
 
 

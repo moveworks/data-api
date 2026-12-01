@@ -1,13 +1,13 @@
 # Moveworks Data API starter
 
-A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the five Data API entities from your Moveworks instance into storage you own (DuckDB, Snowflake or Parquet files), keeps them current with an incremental daily sync, and ships SQL and Power BI-ready views that show where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
+A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the five Data API entities from your Moveworks instance into storage you own (DuckDB, Snowflake or Parquet files), keeps them current with an incremental daily sync, and ships SQL, Power BI-ready views and a local drill-down dashboard that show where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
 
 ## Pick your path
 
 | Use case | What you run | Where to read |
 |---|---|---|
-| Try it on sample data, no credential | `load-sample`, then `query` | [Try it on sample data](#try-it-on-sample-data) |
-| Explore your data locally in DuckDB | `sync`, then `query` | [Explore your data locally](#explore-your-data-locally) |
+| Try it on sample data, no credential | `dashboard --sample` | [Try it on sample data](#try-it-on-sample-data) |
+| Explore your data locally in DuckDB | `sync`, then `dashboard` | [Explore your data locally](#explore-your-data-locally) |
 | Load a warehouse | `sync` with the Snowflake sink | [Load Snowflake](#load-snowflake) |
 | Feed a data lake | `sync` with the Parquet sink, to a folder, S3, ADLS or GCS | [Feed a data lake](#feed-a-data-lake) |
 | Report in Power BI | Snowflake views or Parquet files | [Report in Power BI](#report-in-power-bi) |
@@ -49,7 +49,15 @@ Every other setting (throttle, overlap, base URL, Snowflake, object storage cred
 
 ## Try it on sample data
 
-1. Load the bundled sample into a DuckDB file:
+1. Open the dashboard on the bundled sample data:
+
+   ```bash
+   moveworks-data-api dashboard --sample
+   ```
+
+   It prints `Dashboard for Synthetic sample data: http://127.0.0.1:8050/` after a few seconds. Open that address. Press Ctrl+C to stop.
+
+2. Load the sample into a DuckDB file:
 
    ```bash
    moveworks-data-api load-sample
@@ -57,7 +65,7 @@ Every other setting (throttle, overlap, base URL, Snowflake, object storage cred
 
    It prints the rows loaded per entity and writes `sample.duckdb`.
 
-2. Run a query:
+3. Run a query:
 
    ```bash
    moveworks-data-api query sql/05_where_to_invest.sql --duckdb-path sample.duckdb
@@ -84,13 +92,15 @@ The sample data is made up: 300 users over eight weeks, with plugins, knowledge 
    moveworks-data-api status --env-file .env
    ```
 
-4. Query your data, with any file from [Answer questions with SQL](#answer-questions-with-sql):
+4. Open the dashboard on your data:
 
    ```bash
-   moveworks-data-api query sql/01_plugin_failures.sql --env-file .env
+   moveworks-data-api dashboard --env-file .env
    ```
 
-The DuckDB file also opens in any tool that reads DuckDB.
+   ![Dashboard overview on the synthetic sample data](docs/img/dashboard-overview.png)
+
+The dashboard drills from overview numbers into plugins, knowledge gaps, escalations, feedback, adoption and single conversations. Its numbers use this starter's own definitions, computed from raw records, so they won't match Moveworks Analytics exactly. See [docs/dashboard.md](docs/dashboard.md). To query instead, run any file from [Answer questions with SQL](#answer-questions-with-sql), for example `moveworks-data-api query sql/01_plugin_failures.sql --env-file .env`.
 
 ## Load Snowflake
 
@@ -127,10 +137,11 @@ The Parquet sink is a starting point to adapt to your own lake: plain Parquet fi
 
    This writes `lake/<table>/dt=YYYY-MM-DD/part-<run_id>.parquet` for each table, plus `lake/_state/` with the watermarks and run log.
 
-2. Query the lake files:
+2. Query the lake files, or open the dashboard on them:
 
    ```bash
    MOVEWORKS_DATA_API_SINK=parquet MOVEWORKS_DATA_API_LAKE_ROOT=lake moveworks-data-api query sql/05_where_to_invest.sql
+   moveworks-data-api dashboard --parquet-root lake
    ```
 
 3. In `.env`, set `MOVEWORKS_DATA_API_SINK=parquet` and `MOVEWORKS_DATA_API_LAKE_ROOT` to your folder or bucket, for example `s3://my-bucket/moveworks`. For `gs://` or `az://`, install the extra first: `pip install -e '.[gcs]'` or `pip install -e '.[azure]'`. Credentials: [docs/configuration.md](docs/configuration.md#parquet-on-object-storage).
@@ -194,13 +205,14 @@ Plugin calls have three outcomes, from the API's `served` and `used` flags:
 | Incomplete | `served = true`, `used = false` | The call started but never finished, because the user didn't confirm or fill in a detail, didn't grant account access, or no result was recorded |
 | Failed / no result | `served = false` | It errored, found nothing, or a search cited nothing |
 
-Queries 02, 04 and 05 match plugins and forms by name, and the names differ between Moveworks instances. Run `00_discover_names.sql` first, then set the names near the top of each file:
+Queries 02, 04 and 05 and the dashboard match plugins and forms by name, and the names differ between Moveworks instances. Run `00_discover_names.sql` first, then set the names near the top of each file:
 
 | File | Where | Set it to |
 |---|---|---|
 | `02_content_gaps.sql` | `knowledge_plugins` | Your knowledge search plugin names |
 | `04_escalations_and_deflection.sql` | `params`: `ticket_form_name`, `live_agent_form_name` | Your ticket and live agent form names (`kind = form` rows) |
 | `05_where_to_invest.sql` | `params` (the same form names) and `escalation_plugins` | The 04 form names, and the plugins that file tickets or start live agent chats |
+| `sql/dashboard/_macros.sql` | `escalation_kind`, `knowledge_plugins`, `escalation_plugins` | The same names, for the dashboard |
 
 `query` prints a table of up to 25 rows; `--limit 0` prints all of them, and `--format csv` or `--format json` writes output for a spreadsheet or another tool. Field reference, views and joins: [docs/data-model.md](docs/data-model.md).
 
@@ -232,7 +244,7 @@ More frequent runs: [docs/how-it-works.md](docs/how-it-works.md#freshness-and-sc
 - **Daily freshness.** The entities refresh once a day. Running more often brings each day's data in sooner, never fresher than the day before.
 - **Not in the API.** For example plugin error reasons and latency, live agent sessions, a numeric CSAT score and device. Full list: [docs/data-model.md](docs/data-model.md#not-available-in-the-api).
 
-Reference: [data model](docs/data-model.md), [how the pipeline works](docs/how-it-works.md), [configuration](docs/configuration.md), [troubleshooting](docs/troubleshooting.md).
+Reference: [data model](docs/data-model.md), [how the pipeline works](docs/how-it-works.md), [configuration](docs/configuration.md), [dashboard](docs/dashboard.md), [troubleshooting](docs/troubleshooting.md).
 
 ## Development
 
@@ -243,7 +255,7 @@ ruff check . && ruff format --check .
 python scripts/make_sample_data.py
 ```
 
-Tests use a fake HTTP server, DuckDB and local files, with no network access. Every query in `sql/` must return rows on the sample data.
+Tests use a fake HTTP server, DuckDB and local files, with no network access. Every query in `sql/` and `sql/dashboard/` must return rows on the sample data.
 
 Optional emulator tests run the Snowflake sink on fakesnow and the Parquet sink on S3 and Azure Blob emulators in Docker:
 
