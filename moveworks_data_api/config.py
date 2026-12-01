@@ -83,6 +83,12 @@ class Config:
     def auth_mode(self) -> str:
         return "oauth" if self.client_id else "api_key"
 
+    def records_url(self, api_version: str) -> str:
+        """Base URL for an API version: ``.../export/v1/records`` becomes ``.../export/<version>/records``."""
+        if api_version == "v1" or not self.base_url.endswith(RECORDS_PATH):
+            return self.base_url
+        return self.base_url[: -len(RECORDS_PATH)] + f"/export/{api_version}/records"
+
 
 def _token_url_for(base_url: str) -> str:
     parts = urlsplit(base_url)

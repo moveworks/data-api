@@ -31,7 +31,7 @@ def sample_texts():
 
 
 def test_use_case_queries():
-    assert len(SQL_FILES) == 9
+    assert len(SQL_FILES) == 10
 
 
 @pytest.mark.parametrize("path", SQL_FILES, ids=lambda p: p.name)

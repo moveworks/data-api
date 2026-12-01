@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .normalize import format_timestamp, normalize_record, protect_pii, raw_json
-from .schema import DEFAULT_ENTITY_ORDER, Entity, get_entity
+from .schema import ALL_ENTITIES, DEFAULT_ENTITY_ORDER, Entity, get_entity
 from .sinks.base import RunRecord, Sink
 from .views import render_all
 
@@ -49,7 +49,7 @@ class SyncResult:
 
     @property
     def ok(self) -> bool:
-        return all(e.status == "success" for e in self.entities)
+        return all(e.status in ("success", "skipped") for e in self.entities)
 
 
 def last_successful_run(sink: Sink, entity: str) -> datetime | None:
@@ -185,7 +185,7 @@ def _sync_entity(
     fetched, merged, after = _load_records(sink, entity, pages, before, options)
     log.debug("%s: new watermark %s", entity.name, after)
     outcome = EntityResult(entity.name, "success", fetched, merged, after)
-    if reconcile:
+    if reconcile and entity.supports_count:
         outcome.api_count = client.count(entity.name, filter_expr)
         if outcome.api_count != fetched:
             log.warning(
@@ -238,8 +238,16 @@ def run_sync(
             try:
                 outcome = _sync_entity(client, sink, entity, filter_expr, before, reconcile, options)
             except Exception as exc:
-                outcome.error = str(exc)
-                log.error("%s failed: %s", name, exc)
+                if entity.skip_on_forbidden and getattr(exc, "status", None) == 403:
+                    outcome = EntityResult(
+                        name, "skipped", error="not enabled for this Moveworks instance (HTTP 403)"
+                    )
+                    log.warning(
+                        "%s skipped: not enabled for this Moveworks instance, or no scope (HTTP 403).", name
+                    )
+                else:
+                    outcome.error = str(exc)
+                    log.error("%s failed: %s", name, exc)
             if gap and outcome.status == "success":
                 outcome.error = f"Gap accepted: {gap}"
                 log.warning("%s: %s", name, outcome.error)
@@ -289,7 +297,7 @@ def load_sample(
     result = SyncResult(run_id="sample-" + uuid.uuid4().hex[:8])
     sink.setup()
     sink.begin_run(result.run_id)
-    for name in DEFAULT_ENTITY_ORDER:
+    for name in ALL_ENTITIES:
         if not any((sample_dir / f"{name}{ext}").is_file() for ext in (".json.gz", ".json")):
             continue
         entity = get_entity(name)

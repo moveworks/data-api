@@ -26,6 +26,23 @@ USER_COUNT = 300
 BASE62 = string.ascii_letters + string.digits
 CONTEXT = "https://api.example.com/export/v1/records/$metadata#{entity}"
 ASSISTANT_NAME = "Ava"
+# Bots that serve Conversations API traffic, as detail.platform_name.
+API_BOTS = [("Ava", 5), ("Ava for Intranet", 3), ("Ava Field App", 2)]
+CHANNELS = [
+    ("it-help", "slack", 5),
+    ("hr-questions", "slack", 3),
+    ("facilities", "msteams", 2),
+    ("travel", "msteams", 1),
+]
+AUDIT_TYPES = [
+    ("EXTERNAL_API", 40),
+    ("HTTP_INGRESS_API", 15),
+    ("AUTHENTICATION", 20),
+    ("CONFIG_CHANGE", 8),
+    ("PERMISSION_CHANGE", 4),
+    ("AGENT_STUDIO_LOG", 10),
+    ("USER_TOKEN_LOG", 3),
+]
 
 FIRST_NAMES = [
     "Alex", "Sam", "Jordan", "Taylor", "Morgan", "Casey", "Riley", "Jamie", "Avery", "Quinn",
@@ -238,6 +255,10 @@ class Generator:
         self.interactions: list[dict] = []
         self.plugin_calls: list[dict] = []
         self.plugin_resources: list[dict] = []
+        self.audit_logs: list[dict] = []
+        self.channel_ids = {
+            name: "C" + "".join(self.rng.choice(BASE62) for _ in range(9)) for name, _, _ in CHANNELS
+        }
         self.user_times: dict[str, list[datetime]] = {}
         self.articles = {
             topic: [
@@ -300,7 +321,7 @@ class Generator:
 
     def interaction(self, conv: dict, user: dict, when: datetime, **fields) -> dict:
         detail = fields.pop("detail", {})
-        detail.setdefault("platform_name", ASSISTANT_NAME)
+        detail.setdefault("platform_name", conv.get("_bot", ASSISTANT_NAME))
         agent = fields.pop("agent", None)
         if agent is not None and when >= AGENT_FIELDS_FROM:
             detail["agent_name"], detail["agent_id"] = agent
@@ -346,6 +367,8 @@ class Generator:
             "last_updated_time": self.lut(when),
             "_platform": fields.get("platform") or self.platform_for(user),
         }
+        if fields.get("bot"):
+            conv["_bot"] = fields["bot"]
         self.conversations.append(conv)
         return conv
 
@@ -403,7 +426,9 @@ class Generator:
             detail={"detail": form_name},
         )
 
-    def ask(self, conv: dict, user: dict, when: datetime, domain: str, topic: str, agent) -> datetime:
+    def ask(
+        self, conv: dict, user: dict, when: datetime, domain: str, topic: str, agent, question=None
+    ) -> datetime:
         questions, routes, coverage = TOPICS[domain][topic]
         turn = self.interaction(
             conv,
@@ -411,7 +436,7 @@ class Generator:
             when,
             type="INTERACTION_TYPE_FREE_TEXT",
             agent=agent,
-            detail={"content": self.rng.choice(questions), "domain": domain, "entity": topic},
+            detail={"content": question or self.rng.choice(questions), "domain": domain, "entity": topic},
         )
         plugin = self.pick(routes)
         t = when + timedelta(seconds=2)
@@ -536,6 +561,7 @@ class Generator:
             else:
                 self.form(conv, user, bot, agent, t + timedelta(seconds=40), "handoff", TICKET_FORM)
         elif plugin == "Start Live Agent Chat" and outcome == "used":
+            self.resource(call, "RESOURCE_TYPE_HANDOFF", {"external_system": "servicenow"}, True, t)
             self.form(conv, user, bot, agent, t + timedelta(seconds=30), "handoff", LIVE_AGENT_FORM)
         if plugin not in ESCALATION_PLUGINS and outcome == "used":
             self.interaction(
@@ -589,8 +615,29 @@ class Generator:
 
     def dm_conversation(self, user: dict, when: datetime) -> None:
         domain, topic = self.choose_topic(user)
-        conv = self.conversation(user, when, "DM", primary_domain=domain)
+        if self.rng.random() < 0.14:
+            conv = self.conversation(
+                user,
+                when,
+                "DM",
+                primary_domain=domain,
+                platform="conversationsrestapi",
+                bot=self.pick(API_BOTS),
+            )
+        else:
+            conv = self.conversation(user, when, "DM", primary_domain=domain)
         agent = ASSISTANTS[domain] if domain in ASSISTANTS and self.rng.random() < 0.45 else UNIVERSAL
+        if self.rng.random() < 0.04:
+            ext = self.rng.choice(["png", "pdf", "docx"])
+            self.interaction(
+                conv,
+                user,
+                when,
+                type="INTERACTION_TYPE_CONTENT_UPLOAD",
+                agent=agent,
+                detail={"content": f"attachment.{ext}", "file_types": [ext]},
+            )
+            when += timedelta(seconds=5)
         for n in range(self.rng.choice([1, 1, 1, 2, 2, 3])):
             if n:
                 topic = self.rng.choice(list(TOPICS[domain]))
@@ -598,9 +645,70 @@ class Generator:
 
     def channel_conversation(self, user: dict, when: datetime, route: str) -> None:
         domain, topic = self.choose_topic(user)
-        platform = "slack" if route == "Channel" else None
-        conv = self.conversation(user, when, route, primary_domain=domain, platform=platform)
-        self.ask(conv, user, when, domain, topic, UNIVERSAL)
+        question = self.rng.choice(TOPICS[domain][topic][0])
+        if route == "Channel":
+            name = self.pick([(n, w) for n, _, w in CHANNELS])
+            platform = next(p for n, p, _ in CHANNELS if n == name)
+            conv = self.conversation(
+                user,
+                when,
+                route,
+                primary_domain=domain,
+                platform=platform,
+                type="CONVERSATION_TYPE_CHANNEL_INTERCEPTION",
+                detail={"channel_id": self.channel_ids[name], "channel_name": name, "content": question},
+            )
+        else:
+            conv = self.conversation(
+                user,
+                when,
+                route,
+                primary_domain=domain,
+                type="CONVERSATION_TYPE_TICKET_INTERCEPTION",
+                detail={"ticket_id": "INC" + str(self.rng.randint(1000000, 9999999)), "content": question},
+            )
+        self.ask(conv, user, when, domain, topic, UNIVERSAL, question=question)
+
+    def audit_events(self, base: datetime, weekend: bool) -> None:
+        for _ in range(self.rng.randint(3, 8) if weekend else self.rng.randint(20, 40)):
+            when = base + timedelta(seconds=self.rng.randint(0, 86399))
+            kind = self.pick(AUDIT_TYPES)
+            if kind in ("EXTERNAL_API", "HTTP_INGRESS_API"):
+                status = self.rng.choices(["200", "201", "401", "429", "500"], weights=[80, 8, 4, 4, 4])[0]
+                data = {
+                    "request_uri": self.rng.choice(
+                        [
+                            "https://itsm.example.com/api/now/table/incident",
+                            "https://hr.example.com/api/v2/balances",
+                            "https://chat.example.com/api/messages",
+                        ]
+                    ),
+                    "request_method": self.rng.choice(["GET", "POST"]),
+                    "response_status_code": status,
+                    "execution_time_ms": self.rng.randint(40, 2400),
+                }
+                severity = "ERROR" if status[0] in "45" else "INFO"
+            elif kind == "AUTHENTICATION":
+                ok = self.rng.random() < 0.93
+                data = {
+                    "user_id": self.rng.choice(self.users)["id"],
+                    "result": "SUCCESS" if ok else "FAILURE",
+                }
+                severity = "INFO" if ok else "ERROR"
+            else:
+                data = {"actor_email": f"admin{self.rng.randint(1, 4)}@example.com", "object": kind.lower()}
+                severity = "INFO"
+            self.audit_logs.append(
+                {
+                    "id": str(uuid.UUID(int=self.rng.getrandbits(128))),
+                    "created_time": self.ts(when),
+                    "ingested_time": self.ts(when + timedelta(seconds=self.rng.randint(5, 600))),
+                    "type": kind,
+                    "severity": severity,
+                    "source": "MOVEWORKS",
+                    "data": data,
+                }
+            )
 
     def notification(self, user: dict, when: datetime, kind: str) -> None:
         detail = None
@@ -683,6 +791,7 @@ class Generator:
                     when = base + timedelta(seconds=self.rng.randint(7 * 3600, 18 * 3600))
                     kind = self.pick([("TICKET_UPDATE", 5), ("APPROVAL_REQUEST", 2), ("COMMS", 1)])
                     self.notification(self.rng.choice(active), when, kind)
+            self.audit_events(base, weekend)
             if base.weekday() == 3:
                 for user in self.rng.sample(active, k=min(len(active), 25)):
                     when = base + timedelta(seconds=self.rng.randint(10 * 3600, 11 * 3600))
@@ -698,12 +807,14 @@ class Generator:
     def payloads(self) -> dict[str, dict]:
         for conv in self.conversations:
             conv.pop("_platform", None)
+            conv.pop("_bot", None)
         entities = {
             "conversations": self.conversations,
             "interactions": self.interactions,
             "plugin-calls": self.plugin_calls,
             "plugin-resources": self.plugin_resources,
             "users": self.users,
+            "audit-logs": self.audit_logs,
         }
         out = {}
         for name, rows in entities.items():

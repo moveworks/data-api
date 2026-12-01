@@ -1,8 +1,8 @@
 """Entity and column definitions for the Data API entities.
 
-Everything the pipeline needs to know about an entity lives here: its columns,
-the cursor column used for incremental reads, how lake files are partitioned and
-which columns hold personal data. Adding an entity means adding
+Everything the pipeline needs to know about an entity lives here: its API version,
+columns, the cursor column used for incremental reads, how lake files are
+partitioned and which columns hold personal data. Adding an entity means adding
 one ``Entity`` below.
 """
 
@@ -30,11 +30,17 @@ class Entity:
     name: str
     table: str
     columns: tuple[Column, ...]
+    api_version: str = "v1"
     # Incremental reads filter on this column, and the newest value read becomes the watermark.
     cursor: str = "last_updated_time"
     # Lake files go to dt=<date of this column>.
     partition_column: str = "created_time"
     pii_columns: tuple[str, ...] = ()
+    # Opt-in entities are synced only when named with --entities.
+    opt_in: bool = False
+    supports_count: bool = True
+    # A 403 means the entity is not enabled for the Moveworks instance: skip it, don't fail the run.
+    skip_on_forbidden: bool = False
 
     @property
     def column_names(self) -> list[str]:
@@ -143,17 +149,38 @@ USERS = Entity(
     pii_columns=("first_name", "last_name", "email_addr"),
 )
 
+# Controlled Availability, served on v1beta2. No last_updated_time: read on ingested_time, dedupe on id.
+AUDIT_LOGS = Entity(
+    "audit-logs",
+    "audit_logs",
+    _cols(
+        ("id", STRING),
+        ("created_time", TIMESTAMP),
+        ("ingested_time", TIMESTAMP),
+        ("type", STRING),
+        ("severity", STRING),
+        ("source", STRING),
+        ("data", JSON),
+    ),
+    api_version="v1beta2",
+    cursor="ingested_time",
+    opt_in=True,
+    supports_count=False,
+    skip_on_forbidden=True,
+)
+
 ENTITIES: dict[str, Entity] = {
-    e.name: e for e in (USERS, CONVERSATIONS, INTERACTIONS, PLUGIN_CALLS, PLUGIN_RESOURCES)
+    e.name: e for e in (USERS, CONVERSATIONS, INTERACTIONS, PLUGIN_CALLS, PLUGIN_RESOURCES, AUDIT_LOGS)
 }
 
 # Load order matters only for readability of the run log; every entity is independent.
-DEFAULT_ENTITY_ORDER = list(ENTITIES)
+ALL_ENTITIES = list(ENTITIES)
+DEFAULT_ENTITY_ORDER = [name for name, e in ENTITIES.items() if not e.opt_in]
 
 
 def get_entity(name: str) -> Entity:
     try:
         return ENTITIES[name]
     except KeyError:
-        valid = ", ".join(DEFAULT_ENTITY_ORDER)
+        valid = ", ".join(ALL_ENTITIES)
         raise ValueError(f"Unknown entity '{name}'. Valid entities: {valid}") from None

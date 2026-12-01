@@ -1,6 +1,6 @@
 # Moveworks Data API starter
 
-A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the five Data API entities from your Moveworks instance into storage you own (DuckDB, Snowflake or Parquet files), keeps them current with an incremental daily sync, and ships SQL, Power BI-ready views and a local drill-down dashboard that show where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
+A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the Data API entities from your Moveworks instance into storage you own (DuckDB, Snowflake or Parquet files), keeps them current with an incremental daily sync, and ships SQL, Power BI-ready views and a local drill-down dashboard that show where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
 
 ## Pick your path
 
@@ -73,7 +73,7 @@ Every other setting (throttle, overlap, base URL, Snowflake, object storage cred
 
    It prints a ranked table of plugin and domain pairs by friction.
 
-The sample data is made up: 300 users over eight weeks, with plugins, knowledge articles, escalations, feedback and CSAT.
+The sample data is made up: 300 users over eight weeks, with plugins, knowledge articles, escalations, feedback, CSAT, Conversations API and channel traffic, and audit logs.
 
 ## Explore your data locally
 
@@ -100,7 +100,7 @@ The sample data is made up: 300 users over eight weeks, with plugins, knowledge 
 
    ![Dashboard overview on the synthetic sample data](docs/img/dashboard-overview.png)
 
-The dashboard drills from overview numbers into plugins, knowledge gaps, escalations, feedback, adoption and single conversations. Its numbers use this starter's own definitions, computed from raw records, so they won't match Moveworks Analytics exactly. See [docs/dashboard.md](docs/dashboard.md). To query instead, run any file from [Answer questions with SQL](#answer-questions-with-sql), for example `moveworks-data-api query sql/01_plugin_failures.sql --env-file .env`.
+The dashboard drills from overview numbers into plugins, knowledge gaps, escalations, feedback, adoption, surfaces and single conversations. Its numbers use this starter's own definitions, computed from raw records, so they won't match Moveworks Analytics exactly. See [docs/dashboard.md](docs/dashboard.md). To query instead, run any file from [Answer questions with SQL](#answer-questions-with-sql), for example `moveworks-data-api query sql/01_plugin_failures.sql --env-file .env`.
 
 ## Load Snowflake
 
@@ -190,6 +190,7 @@ Each numbered file in `sql/` is one query over the views. It runs unchanged on D
 | [06_adoption.sql](sql/06_adoption.sql) | Active, new and returning users by week, platform and route |
 | [07_notifications_and_csat.sql](sql/07_notifications_and_csat.sql) | Engagement by notification type; CSAT rating distribution |
 | [08_assistants.sql](sql/08_assistants.sql) | Volume and friction by assistant |
+| [09_surfaces_and_channels.sql](sql/09_surfaces_and_channels.sql) | Usage and outcomes by surface; Conversations API by assistant; channel interception by channel |
 
 Run one against the sample, or against your data with `--env-file .env` in place of `--duckdb-path`:
 
@@ -241,8 +242,9 @@ More frequent runs: [docs/how-it-works.md](docs/how-it-works.md#freshness-and-sc
 ## Limits
 
 - **30 days.** The API holds the last 30 days. The first sync reads all of it, and your storage keeps everything after that. Sync at least once every 30 days, or the days in between are lost. When that happens, `sync` stops with an error instead of loading around the gap; rerun it with `--accept-gap` to accept the lost days and continue.
-- **Daily freshness.** The entities refresh once a day. Running more often brings each day's data in sooner, never fresher than the day before.
+- **Daily freshness.** The conversation entities refresh once a day. Running more often brings each day's data in sooner, never fresher than the day before.
 - **Not in the API.** For example plugin error reasons and latency, live agent sessions, a numeric CSAT score and device. Full list: [docs/data-model.md](docs/data-model.md#not-available-in-the-api).
+- **Audit logs** are in Controlled Availability and synced only when you name them: `moveworks-data-api sync --entities audit-logs`. Until they are enabled for your Moveworks instance the entity is skipped.
 
 Reference: [data model](docs/data-model.md), [how the pipeline works](docs/how-it-works.md), [configuration](docs/configuration.md), [dashboard](docs/dashboard.md), [troubleshooting](docs/troubleshooting.md).
 

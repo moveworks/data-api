@@ -72,3 +72,36 @@ LEFT JOIN v_interactions p2 ON p2.id = p1.parent_interaction_id
 LEFT JOIN v_interactions p3 ON p3.id = p2.parent_interaction_id
 LEFT JOIN v_interactions p4 ON p4.id = p3.parent_interaction_id
 WHERE f.type = 'INTERACTION_TYPE_UIFORM_SUBMISSION';
+
+-- One row per conversation with the surface it happened on. Conversations carry no
+-- platform, so this takes the surface and assistant name of the conversation's first
+-- interaction. surface_count above 1 means the conversation moved between surfaces.
+CREATE OR REPLACE VIEW v_conversation_surface AS
+WITH ranked AS (
+    SELECT
+        conversation_id,
+        surface,
+        platform,
+        detail_platform_name,
+        created_time,
+        ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY created_time, id) AS n
+    FROM v_interactions
+    WHERE conversation_id IS NOT NULL
+),
+counts AS (
+    SELECT conversation_id, COUNT(DISTINCT surface) AS surface_count, COUNT(*) AS interactions
+    FROM v_interactions
+    WHERE conversation_id IS NOT NULL
+    GROUP BY conversation_id
+)
+SELECT
+    r.conversation_id,
+    r.surface,
+    r.platform,
+    r.detail_platform_name AS assistant_name,
+    c.surface_count,
+    c.interactions,
+    r.created_time AS first_interaction_time
+FROM ranked r
+JOIN counts c ON c.conversation_id = r.conversation_id
+WHERE r.n = 1;

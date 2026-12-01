@@ -10,12 +10,15 @@ SELECT
     c.route,
     c.type AS conversation_type,
     c.primary_domain,
+    s.surface,
+    s.assistant_name,
     c.detail_channel_name AS channel_name,
     c.detail_campaign_name AS campaign_name,
     c.detail_ticket_id AS ticket_id,
     CAST(c.created_time AS DATE) AS created_date,
     c.created_time
-FROM v_conversations c;
+FROM v_conversations c
+LEFT JOIN v_conversation_surface s ON s.conversation_id = c.id;
 
 CREATE OR REPLACE VIEW fact_interactions AS
 SELECT
@@ -27,6 +30,7 @@ SELECT
     i.type AS interaction_type,
     i.label,
     i.platform,
+    i.surface,
     i.detail_domain AS domain,
     i.detail_entity AS topic,
     i.detail_content AS content,
@@ -71,6 +75,7 @@ SELECT
     detail_name AS name,
     detail_url AS url,
     detail_domain AS domain,
+    detail_external_system AS external_system,
     CAST(created_time AS DATE) AS created_date,
     created_time
 FROM v_plugin_resources;

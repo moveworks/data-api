@@ -1,4 +1,4 @@
-"""One view source rendered for DuckDB and Snowflake; Power BI star schema."""
+"""One view source rendered for DuckDB and Snowflake; surface mapping; Power BI star schema."""
 
 from __future__ import annotations
 
@@ -79,6 +79,56 @@ def test_dim_date_is_contiguous_and_covers_facts(sample):
     assert all(b - a == timedelta(days=1) for a, b in zip(days, days[1:], strict=False))
     lo, hi = sample.query("SELECT MIN(created_date), MAX(created_date) FROM fact_interactions")[1][0]
     assert days[0] <= lo and days[-1] >= hi
+
+
+def test_surface_mapping_passes_unknown_values_through():
+    sink = DuckDBSink(":memory:")
+    sink.setup()
+    sink.con.execute(
+        "INSERT INTO interactions (id, conversation_id, platform) VALUES "
+        "('1', 'c', 'slack'), ('2', 'c', 'msteams'), ('3', 'c', 'web'), ('4', 'c', 'movewebchat'), "
+        "('5', 'c', 'employeeworks'), ('6', 'c', 'conversationsrestapi'), ('7', 'c', 'webex'), "
+        "('8', 'c', NULL)"
+    )
+    from moveworks_data_api.sync import apply_views
+
+    apply_views(sink)
+    mapped = dict(sink.query("SELECT id, surface FROM v_interactions")[1])
+    assert mapped == {
+        "1": "Slack", "2": "Microsoft Teams", "3": "Web app", "4": "Embedded web chat",
+        "5": "EmployeeWorks web app", "6": "Conversations API", "7": "webex", "8": None,
+    }  # fmt: skip
+    sink.close()
+
+
+def test_conversation_surface_comes_from_interactions(sample):
+    rows = sample.query(
+        "SELECT s.surface, count(*) FROM v_conversation_surface s GROUP BY 1 ORDER BY 2 DESC"
+    )[1]
+    surfaces = {r[0] for r in rows}
+    assert {"Slack", "Microsoft Teams", "Conversations API"} <= surfaces
+    capi = sample.query(
+        "SELECT DISTINCT assistant_name FROM v_conversation_surface WHERE surface = 'Conversations API'"
+    )[1]
+    assert len(capi) > 1
+
+
+def test_new_detail_columns(sample):
+    assert sample.query("SELECT count(*) FROM v_conversations WHERE detail_content IS NOT NULL")[1][0][0] > 0
+    assert sample.query("SELECT count(*) FROM v_conversations WHERE detail_source IS NOT NULL")[1][0][0] > 0
+    assert (
+        sample.query("SELECT count(*) FROM v_interactions WHERE detail_file_types IS NOT NULL")[1][0][0] > 0
+    )
+    assert (
+        sample.query("SELECT count(*) FROM v_plugin_resources WHERE detail_snippet IS NOT NULL")[1][0][0] > 0
+    )
+    assert (
+        sample.query(
+            "SELECT count(*) FROM v_plugin_resources "
+            "WHERE type = 'RESOURCE_TYPE_HANDOFF' AND detail_external_system IS NOT NULL"
+        )[1][0][0]
+        > 0
+    )
 
 
 def test_views_print_command(capsys):

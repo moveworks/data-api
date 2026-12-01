@@ -230,8 +230,7 @@ class DataApiClient:
         self.request_count = 0
 
     def entity_url(self, entity: str) -> str:
-        get_entity(entity)
-        return f"{self.config.base_url}/{entity}"
+        return f"{self.config.records_url(get_entity(entity).api_version)}/{entity}"
 
     def _backoff(self, status: int | None, attempt: int, retry_after: str | None) -> float:
         if retry_after:
@@ -324,6 +323,8 @@ class DataApiClient:
             url = next_url
 
     def count(self, entity: str, filter_expr: str | None = None) -> int:
+        if not get_entity(entity).supports_count:
+            raise DataApiError(f"$count is not available for {entity}.")
         url = self.entity_url(entity) + "/$count" + build_query(filter_expr)
         resp = self._get(url)
         text = resp.text.strip()

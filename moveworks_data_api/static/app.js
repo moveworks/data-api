@@ -10,6 +10,7 @@ const VIEWS = [
   ["escalations", "Escalations"],
   ["feedback", "Feedback"],
   ["adoption", "Adoption"],
+  ["surfaces", "Surfaces and channels"],
   ["conversations", "Conversations"],
 ];
 const PARAM_LABELS = {
@@ -817,6 +818,47 @@ ROUTES.adoption = (main, token) => {
     { key: "unhelpful", label: "Unhelpful", num: true },
     { key: "last_active", label: "Last active", render: r => shortDay(r.last_active) },
   ].filter(Boolean), { sort: "questions" })));
+};
+
+ROUTES.surfaces = (main, token) => {
+  add(main, h("h1", {}, "Surfaces and channels"),
+    h("p", { class: "lede" }, "Where people reach the assistant: chat apps, web, the Conversations API, and channels where it answers questions on its own. The surface mapping is one CASE in sql/views/01_tables.sql; values it does not list show as the raw platform name."));
+  const metricCols = first => [
+    first,
+    { key: "questions", label: "Questions", num: true },
+    { key: "users", label: "Users", num: true },
+    { key: "conversations", label: "Conversations", num: true },
+    { key: "deflection_pct", label: "Deflection", num: true, render: r => pct(r.deflection_pct) },
+    { key: "escalated", label: "Escalated", num: true },
+    { key: "unhelpful", label: "Rated unhelpful", num: true },
+    { key: "plugin_calls", label: "Plugin calls", num: true },
+    ...successColumns(),
+  ];
+  const summary = panel("By surface", "Select a surface's platform in the filter bar to narrow every view to it. Hover a column name for its definition.", { wide: true });
+  const bots = panel("Conversations API by assistant", "Conversations API traffic split by the assistant (bot) name that served it, interactions.detail.platform_name.", { wide: true });
+  const grid = h("div", { class: "grid" });
+  const channels = panel("Channel interception by channel", "Questions the assistant picked up in Slack or Teams channels, and how its plugin calls did.");
+  const messages = panel("Intercepted messages", "Newest first. Open one to see the conversation.");
+  grid.append(channels.el, messages.el);
+  add(main, summary.el, bots.el, grid);
+  fill(token, summary.body, api("surfaces_summary"), (body, rows) => body.appendChild(table(rows, metricCols({ key: "item", label: "Surface" }), { sort: "questions" })));
+  fill(token, bots.body, api("surfaces_api_bots"), (body, rows) => body.appendChild(table(rows, metricCols({ key: "item", label: "Assistant" }), { sort: "questions" })));
+  fill(token, channels.body, api("surfaces_channels"), (body, rows) => {
+    rows.forEach(r => { r.success_rate = r.plugin_calls ? Math.round((1000 * r.success) / r.plugin_calls) / 10 : null; });
+    body.appendChild(table(rows, [
+      { key: "channel", label: "Channel", cls: "nowrap" },
+      { key: "surface", label: "Surface" },
+      { key: "conversations", label: "Conversations", num: true },
+      { key: "escalated", label: "Escalated", num: true },
+      { key: "plugin_calls", label: "Plugin calls", num: true },
+      ...successColumns(),
+    ], { sort: "conversations" }));
+  });
+  fill(token, messages.body, api("surfaces_channel_messages"), (body, rows) => body.appendChild(table(rows, [
+    { key: "created_time", label: "Time", cls: "nowrap", render: r => stamp(r.created_time) },
+    { key: "message", label: "Message", cls: "text", href: convLink, render: r => r.message || "(no text)" },
+    { key: "channel", label: "Channel", cls: "nowrap" },
+  ], { limit: 50 })));
 };
 
 ROUTES.conversations = (main, token) => {

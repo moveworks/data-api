@@ -16,7 +16,7 @@ import duckdb
 from .client import DataApiClient, DataApiError
 from .config import ConfigError, load_config
 from .dashboard import Dashboard, make_server
-from .schema import DEFAULT_ENTITY_ORDER
+from .schema import ALL_ENTITIES
 from .sinks import open_sink
 from .sinks.base import Sink
 from .sinks.duckdb_sink import DuckDBSink
@@ -265,7 +265,12 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     p = with_env(add_parser("sync", help="incremental sync of every entity"))
-    p.add_argument("--entities", nargs="+", choices=DEFAULT_ENTITY_ORDER, help="subset of entities")
+    p.add_argument(
+        "--entities",
+        nargs="+",
+        choices=ALL_ENTITIES,
+        help="entities to sync; audit-logs is synced only when named",
+    )
     p.add_argument("--reconcile", action="store_true", help="compare row counts with $count")
     p.add_argument(
         "--accept-gap",
