@@ -10,7 +10,7 @@ For debug logs, add `-v` before or after the command, for example `moveworks-dat
 |---|---|---|
 | 400 | The query was rejected | Usually a malformed `$filter`. Timestamps in filters must be quoted ISO-8601, for example `last_updated_time ge '2026-11-01T00:00:00Z'`. Not retried. |
 | 401 | Authentication failed | Check the credential values and that the credential still exists in Moveworks Setup. With OAuth, the pipeline gets a new token once before failing. Check that the region matches your Moveworks instance. Not retried. |
-| 403 | The credential lacks the scope for this entity | Edit the credential's scopes in Moveworks Setup, or sync only the entities you have: `moveworks-data-api sync --env-file .env --entities conversations interactions`. Not retried. |
+| 403 | The credential lacks the scope for this entity | Edit the credential's scopes in Moveworks Setup, or sync only the entities you have: `moveworks-data-api sync --env-file .env --entities conversations interactions`. Not retried. For `audit-logs`, a 403 also means the endpoint is not enabled for your Moveworks instance yet; the run logs it as skipped and does not fail. |
 | 404 | Wrong entity name or base URL | Check `MOVEWORKS_DATA_API_REGION` or `MOVEWORKS_DATA_API_BASE_URL`. The base URL ends in `/export/v1/records`. A 404 is not an empty result. Not retried. |
 | 429 | Too many requests | Retried with backoff. If it keeps happening, lower `MOVEWORKS_DATA_API_REQUESTS_PER_MINUTE`, and check whether another job uses the same Moveworks instance's Data API at the same time; the server limit is shared by your whole organization. |
 | 5xx | Server error | Retried with capped backoff. If the run still fails, run it again later; nothing partial was committed. |

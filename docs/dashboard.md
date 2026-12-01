@@ -21,6 +21,7 @@ Add `--port` to use another port.
 - **Escalations**: tickets and live agent requests by domain and plugin, deflection, and the questions that escalated.
 - **Feedback**: Helpful and Unhelpful by domain and plugin, Unhelpful answers with the assistant's reply, and CSAT ratings.
 - **Adoption**: daily and weekly active users, new and returning users, platform, route, assistant and language mix, weekly retention, and the most active users. Users show as IDs; names appear only when you choose to show them.
+- **Surfaces and channels**: questions and outcomes by surface (Slack, Microsoft Teams, web, Conversations API), Conversations API traffic by assistant, and channel interception by channel.
 - **Conversations**: search, and a timeline of any conversation with its plugin calls and the resources each returned, cited or not.
 
 ## Plugin outcomes

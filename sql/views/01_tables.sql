@@ -20,6 +20,12 @@ SELECT
 FROM users
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY last_updated_time DESC NULLS LAST) = 1;
 
+-- detail keys by conversation type:
+--   ticket notifications and ticket interception: ticket_id (interception also has content)
+--   comms notifications: campaign_id, campaign_name
+--   events and ambient agent notifications: usecase_id, usecase_name
+--   approval request notifications: type, source, domain
+--   channel interception: channel_id, channel_name, content (the message that triggered it)
 CREATE OR REPLACE VIEW v_conversations AS
 SELECT
     id,
@@ -34,11 +40,18 @@ SELECT
     {{text(detail, 'usecase_name')}} AS detail_usecase_name,
     {{text(detail, 'channel_id')}} AS detail_channel_id,
     {{text(detail, 'channel_name')}} AS detail_channel_name,
+    {{text(detail, 'content')}} AS detail_content,
+    {{text(detail, 'type')}} AS detail_type,
+    {{text(detail, 'source')}} AS detail_source,
+    {{text(detail, 'domain')}} AS detail_domain,
     detail,
     created_time,
     last_updated_time
 FROM conversations;
 
+-- surface groups platform values into the chat surfaces people recognize. Values not
+-- listed here pass through unchanged. Edit the CASE to rename or group surfaces.
+-- detail_platform_name is the assistant (bot) name that served the interaction.
 CREATE OR REPLACE VIEW v_interactions AS
 SELECT
     id,
@@ -49,12 +62,22 @@ SELECT
     label,
     type,
     platform,
+    CASE platform
+        WHEN 'slack' THEN 'Slack'
+        WHEN 'msteams' THEN 'Microsoft Teams'
+        WHEN 'web' THEN 'Web app'
+        WHEN 'movewebchat' THEN 'Embedded web chat'
+        WHEN 'employeeworks' THEN 'EmployeeWorks web app'
+        WHEN 'conversationsrestapi' THEN 'Conversations API'
+        ELSE platform
+    END AS surface,
     {{text(detail, 'content')}} AS detail_content,
     {{text(detail, 'domain')}} AS detail_domain,
     {{text(detail, 'entity')}} AS detail_entity,
     {{text(detail, 'resource_id')}} AS detail_resource_id,
     {{text(detail, 'type')}} AS detail_type,
     {{text(detail, 'detail')}} AS detail_detail,
+    {{json(detail, 'file_types')}} AS detail_file_types,
     {{text(detail, 'platform_name')}} AS detail_platform_name,
     {{text(detail, 'agent_id')}} AS detail_agent_id,
     {{text(detail, 'agent_name')}} AS detail_agent_name,
@@ -89,6 +112,7 @@ SELECT
     last_updated_time
 FROM plugin_calls;
 
+-- RESOURCE_TYPE_UNSPECIFIED rows carry no detail. Label them rather than count them as content.
 CREATE OR REPLACE VIEW v_plugin_resources AS
 SELECT
     id,
@@ -101,7 +125,9 @@ SELECT
     type,
     {{text(detail, 'name')}} AS detail_name,
     {{text(detail, 'url')}} AS detail_url,
+    {{text(detail, 'snippet')}} AS detail_snippet,
     {{text(detail, 'external_resource_id')}} AS detail_external_resource_id,
+    {{text(detail, 'external_system')}} AS detail_external_system,
     {{text(detail, 'domain')}} AS detail_domain,
     {{text(detail, 'ticket_type')}} AS detail_ticket_type,
     {{text(detail, 'source')}} AS detail_source,
@@ -110,3 +136,15 @@ SELECT
     created_time,
     last_updated_time
 FROM plugin_resources;
+
+-- Audit logs (opt-in entity). Fields inside data depend on type.
+CREATE OR REPLACE VIEW v_audit_logs AS
+SELECT
+    id,
+    created_time,
+    ingested_time,
+    type,
+    severity,
+    source,
+    data
+FROM audit_logs;

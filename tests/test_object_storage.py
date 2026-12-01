@@ -22,12 +22,13 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from moveworks_data_api.schema import ENTITIES
+from moveworks_data_api.schema import DEFAULT_ENTITY_ORDER, ENTITIES
 from moveworks_data_api.sinks.duckdb_sink import DuckDBSink
 from moveworks_data_api.sinks.parquet_sink import ParquetSink
 from moveworks_data_api.sync import LoadOptions, read_sample_payload, run_sync
 
 SAMPLE = Path(__file__).resolve().parent.parent / "sample_data"
+SYNCED = [ENTITIES[name] for name in DEFAULT_ENTITY_ORDER]
 CUTOFF = "2026-10-26"
 NOW = datetime(2026, 11, 20)
 AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
@@ -50,7 +51,8 @@ class ScriptedClient:
 def two_runs():
     """Run 1: records created before the cutoff. Run 2: the rest, plus newer versions of some of run 1."""
     first, second = {}, {}
-    for name, entity in ENTITIES.items():
+    for entity in SYNCED:
+        name = entity.name
         rows = read_sample_payload(SAMPLE, name)["value"]
         key = entity.partition_column
         early = [r for r in rows if (r.get(key) or "") < CUTOFF]
@@ -73,7 +75,7 @@ def sync_twice(sink):
 
 def counts(sink) -> dict[str, tuple[int, int]]:
     out = {}
-    for entity in ENTITIES.values():
+    for entity in SYNCED:
         sql = f"SELECT count(*), count(DISTINCT id || CAST(last_updated_time AS VARCHAR)) FROM {entity.table}"
         out[entity.table] = tuple(sink.query(sql)[1][0])
     return out
@@ -82,7 +84,7 @@ def counts(sink) -> dict[str, tuple[int, int]]:
 def read_back(con: duckdb.DuckDBPyConnection, root: str) -> dict[str, int]:
     """Apply the documented dedup rule with plain DuckDB, outside the sink."""
     out = {}
-    for entity in ENTITIES.values():
+    for entity in SYNCED:
         out[entity.table] = con.execute(
             f"""
             SELECT count(*) FROM (
@@ -114,7 +116,7 @@ def check(sink, con, root, expected):
     # Append-only: the second run wrote new files next to the first run's, so the files hold duplicates.
     assert file_rows(con, root, "interactions") > expected["interactions"][0]
     state = con.execute(f"SELECT count(*) FROM read_parquet('{root}/_state/sync_state.parquet')").fetchall()
-    assert state == [(len(ENTITIES),)]
+    assert state == [(len(SYNCED),)]
 
 
 def test_local_folder(tmp_path, expected):
