@@ -12,9 +12,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .normalize import format_timestamp, normalize_record
-from .schema import DEFAULT_ENTITY_ORDER, WATERMARK_COLUMN, Entity, get_entity
+from .normalize import format_timestamp, normalize_record, protect_pii, raw_json
+from .schema import DEFAULT_ENTITY_ORDER, Entity, get_entity
 from .sinks.base import RunRecord, Sink
+from .views import render_all
 
 log = logging.getLogger(__name__)
 
@@ -77,12 +78,28 @@ def retention_gap(last_success: datetime | None, overlap_hours: int, now: dateti
     )
 
 
-def incremental_filter(watermark: datetime | None, overlap_hours: int) -> str | None:
+@dataclass(frozen=True)
+class LoadOptions:
+    """How records are prepared before they reach a sink."""
+
+    keep_raw: bool = False
+    pii: str = "keep"
+    pii_salt: str | None = None
+
+    @classmethod
+    def from_config(cls, config: Any) -> LoadOptions:
+        return cls(keep_raw=config.keep_raw, pii=config.pii, pii_salt=config.pii_salt)
+
+
+DEFAULT_OPTIONS = LoadOptions()
+
+
+def incremental_filter(entity: Entity, watermark: datetime | None, overlap_hours: int) -> str | None:
     """Filter for the next read. No filter on the first run: read all the API retains."""
     if watermark is None:
         return None
     since = watermark - timedelta(hours=overlap_hours)
-    return f"{WATERMARK_COLUMN} ge '{format_timestamp(since)}'"
+    return f"{entity.cursor} ge '{format_timestamp(since)}'"
 
 
 def _load_records(
@@ -90,8 +107,11 @@ def _load_records(
     entity: Entity,
     pages: Iterable[list[dict[str, Any]]],
     previous_watermark: datetime | None,
+    options: LoadOptions = DEFAULT_OPTIONS,
 ) -> tuple[int, int, datetime | None]:
-    wm_index = entity.column_names.index(WATERMARK_COLUMN)
+    wm_index = entity.column_names.index(entity.cursor)
+    known = set(entity.column_names)
+    unknown: set[str] = set()
     new_watermark = previous_watermark
     fetched = 0
     batch: list[tuple[Any, ...]] = []
@@ -99,7 +119,9 @@ def _load_records(
     try:
         for records in pages:
             for record in records:
-                row = normalize_record(entity, record)
+                unknown.update(k for k in record if k not in known)
+                record = protect_pii(entity, record, options.pii, options.pii_salt)
+                row = (*normalize_record(entity, record), raw_json(record) if options.keep_raw else None)
                 fetched += 1
                 value = row[wm_index]
                 if value is not None and (new_watermark is None or value > new_watermark):
@@ -113,6 +135,13 @@ def _load_records(
     except BaseException:
         sink.abort_stage(entity)
         raise
+    if unknown:
+        log.warning(
+            "%s: the API returned fields this pipeline does not store as columns: %s. "
+            "Turn on raw landing (KEEP_RAW) to keep them in _raw, and add them to schema.py.",
+            entity.name,
+            ", ".join(sorted(unknown)),
+        )
     return fetched, merged, new_watermark
 
 
@@ -140,8 +169,7 @@ def find_missing_days(sink: Sink, now: datetime) -> list[date]:
 
 
 def apply_views(sink: Sink, sql_dir: Path = SQL_DIR) -> None:
-    for path in (sql_dir / sink.dialect / "views.sql", sql_dir / "views.sql"):
-        sink.execute_script(path.read_text(encoding="utf-8"))
+    sink.execute_script(render_all(sink.dialect, sql_dir / "views"))
 
 
 def _sync_entity(
@@ -151,9 +179,10 @@ def _sync_entity(
     filter_expr: str | None,
     before: datetime | None,
     reconcile: bool,
+    options: LoadOptions,
 ) -> EntityResult:
     pages = (page.records for page in client.iter_pages(entity.name, filter_expr))
-    fetched, merged, after = _load_records(sink, entity, pages, before)
+    fetched, merged, after = _load_records(sink, entity, pages, before, options)
     log.debug("%s: new watermark %s", entity.name, after)
     outcome = EntityResult(entity.name, "success", fetched, merged, after)
     if reconcile:
@@ -178,14 +207,16 @@ def run_sync(
     accept_gap: bool = False,
     now: Callable[[], datetime] = utcnow,
     sql_dir: Path = SQL_DIR,
+    options: LoadOptions = DEFAULT_OPTIONS,
 ) -> SyncResult:
     result = SyncResult(run_id=uuid.uuid4().hex[:12])
     sink.setup()
+    sink.begin_run(result.run_id)
     for name in entities or DEFAULT_ENTITY_ORDER:
         entity = get_entity(name)
         started = now()
         before = sink.get_watermark(entity)
-        filter_expr = incremental_filter(before, overlap_hours)
+        filter_expr = incremental_filter(entity, before, overlap_hours)
         record = RunRecord(
             run_id=result.run_id,
             entity=name,
@@ -205,7 +236,7 @@ def run_sync(
             log.error("%s: %s", name, outcome.error)
         else:
             try:
-                outcome = _sync_entity(client, sink, entity, filter_expr, before, reconcile)
+                outcome = _sync_entity(client, sink, entity, filter_expr, before, reconcile, options)
             except Exception as exc:
                 outcome.error = str(exc)
                 log.error("%s failed: %s", name, exc)
@@ -251,16 +282,21 @@ def read_sample_payload(sample_dir: Path, entity: str) -> dict[str, Any]:
     return json.loads((sample_dir / f"{entity}.json").read_text(encoding="utf-8"))
 
 
-def load_sample(sink: Sink, sample_dir: Path, sql_dir: Path = SQL_DIR) -> SyncResult:
+def load_sample(
+    sink: Sink, sample_dir: Path, sql_dir: Path = SQL_DIR, options: LoadOptions = DEFAULT_OPTIONS
+) -> SyncResult:
     """Load the synthetic sample responses through the same path a live sync uses."""
     result = SyncResult(run_id="sample-" + uuid.uuid4().hex[:8])
     sink.setup()
+    sink.begin_run(result.run_id)
     for name in DEFAULT_ENTITY_ORDER:
+        if not any((sample_dir / f"{name}{ext}").is_file() for ext in (".json.gz", ".json")):
+            continue
         entity = get_entity(name)
         payload = read_sample_payload(sample_dir, name)
         started = utcnow()
         before = sink.get_watermark(entity)
-        fetched, merged, after = _load_records(sink, entity, [payload["value"]], before)
+        fetched, merged, after = _load_records(sink, entity, [payload["value"]], before, options)
         sink.log_run(
             RunRecord(
                 run_id=result.run_id,

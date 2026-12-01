@@ -7,10 +7,14 @@ Rules applied to every value before it is stored:
   values, not data, and treating them as NULL keeps counts and joins honest.
 * JSON fields (``detail``, ``external_ids``) are stored as JSON text, unchanged.
 * Timestamps are parsed as UTC and stored without a time zone.
+
+Personal data columns (``Entity.pii_columns``) can be kept, hashed or dropped
+before anything is stored, including the raw record.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -105,3 +109,28 @@ _CONVERTERS = {STRING: _string, BOOLEAN: _boolean, TIMESTAMP: parse_timestamp, J
 def normalize_record(entity: Entity, record: dict[str, Any]) -> tuple[Any, ...]:
     """Return one row in ``entity.columns`` order. Unknown keys are ignored."""
     return tuple(_CONVERTERS[col.kind](record.get(col.name)) for col in entity.columns)
+
+
+def hash_pii(column: str, value: Any, salt: str) -> str:
+    """Salted SHA-256 hex of a value. Emails are trimmed and lowercased first so they join across systems."""
+    text = str(value).strip()
+    if column == "email_addr":
+        text = text.lower()
+    return hashlib.sha256(f"{salt}{text}".encode()).hexdigest()
+
+
+def protect_pii(entity: Entity, record: dict[str, Any], mode: str, salt: str | None = None) -> dict[str, Any]:
+    """Return the record with personal data kept (``keep``), hashed (``hash``) or set to NULL (``drop``)."""
+    if mode == "keep" or not entity.pii_columns:
+        return record
+    out = dict(record)
+    for column in entity.pii_columns:
+        value = out.get(column)
+        if value is None or value == "":
+            continue
+        out[column] = None if mode == "drop" else hash_pii(column, value, salt or "")
+    return out
+
+
+def raw_json(record: dict[str, Any]) -> str:
+    return json.dumps(record, separators=(",", ":"), sort_keys=True)

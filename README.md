@@ -1,6 +1,6 @@
 # Moveworks Data API starter
 
-A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the five Data API entities from your Moveworks instance into a database you own, keeps them current with an incremental daily sync, and ships SQL that shows where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
+A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-assistant/data-api). It copies the five Data API entities from your Moveworks instance into storage you own (DuckDB, Snowflake or Parquet files), keeps them current with an incremental daily sync, and ships SQL and Power BI-ready views that show where users hit friction and where to put work. Synthetic sample data lets you run all of it before you have a credential. Issues and pull requests are welcome.
 
 ## Pick your path
 
@@ -9,6 +9,8 @@ A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-
 | Try it on sample data, no credential | `load-sample`, then `query` | [Try it on sample data](#try-it-on-sample-data) |
 | Explore your data locally in DuckDB | `sync`, then `query` | [Explore your data locally](#explore-your-data-locally) |
 | Load a warehouse | `sync` with the Snowflake sink | [Load Snowflake](#load-snowflake) |
+| Feed a data lake | `sync` with the Parquet sink, to a folder, S3, ADLS or GCS | [Feed a data lake](#feed-a-data-lake) |
+| Report in Power BI | Snowflake views or Parquet files | [Report in Power BI](#report-in-power-bi) |
 | Answer specific questions with SQL | `query sql/<file>.sql` | [Answer questions with SQL](#answer-questions-with-sql) |
 | Schedule it | cron or GitHub Actions | [Schedule it](#schedule-it) |
 | Join your HR or identity data | `query sql/examples/identity_keys.sql` | [Join your HR or identity data](#join-your-hr-or-identity-data) |
@@ -38,10 +40,12 @@ A reference pipeline for the [Moveworks Data API](https://docs.moveworks.com/ai-
 | `MOVEWORKS_DATA_API_REGION` | `us` | `us`, `eu`, `ca`, `gov`, `au`, `jp`, `uk`, `us-prod4`, `us-prod3` |
 | `MOVEWORKS_DATA_API_KEY` | | API key credential |
 | `MOVEWORKS_DATA_API_CLIENT_ID`, `MOVEWORKS_DATA_API_CLIENT_SECRET` | | OAuth 2.0 credential, used instead of the API key when set |
-| `MOVEWORKS_DATA_API_SINK` | `duckdb` | `duckdb` or `snowflake` |
+| `MOVEWORKS_DATA_API_SINK` | `duckdb` | `duckdb`, `snowflake` or `parquet` |
 | `MOVEWORKS_DATA_API_DUCKDB_PATH` | `moveworks_data_api.duckdb` | DuckDB file |
+| `MOVEWORKS_DATA_API_LAKE_ROOT` | | Parquet folder or `s3://`, `gs://`, `az://` URL |
+| `MOVEWORKS_DATA_API_PII` | `keep` | `keep`, `hash` (with `MOVEWORKS_DATA_API_PII_SALT`) or `drop` for user names and emails |
 
-Every other setting (throttle, overlap, base URL, Snowflake) is in [docs/configuration.md](docs/configuration.md).
+Every other setting (throttle, overlap, base URL, Snowflake, object storage credentials, raw landing) is in [docs/configuration.md](docs/configuration.md).
 
 ## Try it on sample data
 
@@ -98,7 +102,7 @@ The Snowflake sink is a starting point to adapt to your own warehouse: the same 
    pip install -e '.[snowflake]'
    ```
 
-2. In `.env`, set `MOVEWORKS_DATA_API_SINK=snowflake` and the `SNOWFLAKE_*` settings ([list](docs/configuration.md#snowflake)).
+2. In `.env`, set `MOVEWORKS_DATA_API_SINK=snowflake` and the `SNOWFLAKE_*` settings ([list](docs/configuration.md#snowflake)). Set `MOVEWORKS_DATA_API_KEEP_RAW=true` to also keep each full API record in `_raw`.
 3. Sync. The first run creates the tables and views in your schema.
 
    ```bash
@@ -111,9 +115,58 @@ The Snowflake sink is a starting point to adapt to your own warehouse: the same 
    moveworks-data-api query sql/05_where_to_invest.sql --env-file .env
    ```
 
+## Feed a data lake
+
+The Parquet sink is a starting point to adapt to your own lake: plain Parquet files in a layout most engines read.
+
+1. Try the layout locally on sample data:
+
+   ```bash
+   moveworks-data-api load-sample --parquet-root lake
+   ```
+
+   This writes `lake/<table>/dt=YYYY-MM-DD/part-<run_id>.parquet` for each table, plus `lake/_state/` with the watermarks and run log.
+
+2. Query the lake files:
+
+   ```bash
+   MOVEWORKS_DATA_API_SINK=parquet MOVEWORKS_DATA_API_LAKE_ROOT=lake moveworks-data-api query sql/05_where_to_invest.sql
+   ```
+
+3. In `.env`, set `MOVEWORKS_DATA_API_SINK=parquet` and `MOVEWORKS_DATA_API_LAKE_ROOT` to your folder or bucket, for example `s3://my-bucket/moveworks`. For `gs://` or `az://`, install the extra first: `pip install -e '.[gcs]'` or `pip install -e '.[azure]'`. Credentials: [docs/configuration.md](docs/configuration.md#parquet-on-object-storage).
+4. Sync:
+
+   ```bash
+   moveworks-data-api sync --env-file .env
+   ```
+
+Files are append-only, so a record can appear in more than one file. When you read them yourself, keep the latest version of each record: the row with the greatest `last_updated_time` per `id`, then the greatest `_loaded_at`. Each row also carries `_raw`, the full API record, so fields added to the API later are not lost. Details: [docs/how-it-works.md](docs/how-it-works.md#how-each-sink-commits).
+
+## Report in Power BI
+
+The views below are a starting point for your own model.
+
+**From Snowflake.** In Power BI Desktop, choose Get data > Snowflake, then select the `fact_*` and `dim_*` views in your schema. Mark `dim_date` as the date table (on `date`) and create these relationships, all many-to-one:
+
+| From | To |
+|---|---|
+| `fact_conversations.created_date`, `fact_interactions.created_date`, `fact_plugin_calls.created_date`, `fact_plugin_resources.created_date` | `dim_date.date` |
+| `fact_conversations.user_id`, `fact_interactions.user_id`, `fact_plugin_calls.user_id` | `dim_users.user_id` |
+| `fact_plugin_calls.plugin_name` | `dim_plugin.plugin_name` |
+| `fact_interactions.conversation_id`, `fact_plugin_calls.conversation_id`, `fact_plugin_resources.conversation_id` | `fact_conversations.conversation_id` |
+| `fact_plugin_resources.plugin_call_id` | `fact_plugin_calls.plugin_call_id` (can be empty) |
+
+To create the views in another schema or database, print them and run the SQL there:
+
+```bash
+moveworks-data-api views --print --dialect snowflake > views.sql
+```
+
+**From Parquet** (ADLS, Fabric lakehouse or a shared folder). Connect with the Azure Data Lake Storage Gen2 or Folder connector, or add the lake as a Fabric shortcut, and load one folder per table. In Power Query, keep the latest version of each record (group by `id` and keep the row with the greatest `last_updated_time`, as in [Feed a data lake](#feed-a-data-lake)). Relate the tables on the same keys: `interactions.conversation_id` and `plugin_calls.conversation_id` to `conversations.id`, `plugin_calls.interaction_id` to `interactions.id`, `plugin_resources.plugin_call_id` to `plugin_calls.id`, and every `user_id` to `users.id`.
+
 ## Answer questions with SQL
 
-Each numbered file in `sql/` is one query over the views. It runs unchanged on DuckDB and Snowflake, and its header explains its definitions and limits.
+Each numbered file in `sql/` is one query over the views. It runs unchanged on DuckDB, Snowflake and the Parquet lake, and its header explains its definitions and limits.
 
 | File | Question |
 |---|---|
@@ -170,12 +223,12 @@ More frequent runs: [docs/how-it-works.md](docs/how-it-works.md#freshness-and-sc
    moveworks-data-api query sql/examples/identity_keys.sql --duckdb-path sample.duckdb
    ```
 
-2. Join your HR or identity data on `external_id` (with `connector_name`) or on `email_addr`.
+2. Join your HR or identity data on `external_id` (with `connector_name`) or on `email_addr`. With `MOVEWORKS_DATA_API_PII=hash`, hash your emails the same way first ([how](docs/configuration.md#personal-data)).
 3. Join the result to any view on `user_id`. Users carry no department, location or role; those come from your systems.
 
 ## Limits
 
-- **30 days.** The API holds the last 30 days. The first sync reads all of it, and your database keeps everything after that. Sync at least once every 30 days, or the days in between are lost. When that happens, `sync` stops with an error instead of loading around the gap; rerun it with `--accept-gap` to accept the lost days and continue.
+- **30 days.** The API holds the last 30 days. The first sync reads all of it, and your storage keeps everything after that. Sync at least once every 30 days, or the days in between are lost. When that happens, `sync` stops with an error instead of loading around the gap; rerun it with `--accept-gap` to accept the lost days and continue.
 - **Daily freshness.** The entities refresh once a day. Running more often brings each day's data in sooner, never fresher than the day before.
 - **Not in the API.** For example plugin error reasons and latency, live agent sessions, a numeric CSAT score and device. Full list: [docs/data-model.md](docs/data-model.md#not-available-in-the-api).
 
@@ -190,7 +243,15 @@ ruff check . && ruff format --check .
 python scripts/make_sample_data.py
 ```
 
-Tests use a fake HTTP server and DuckDB, with no network access. Every query in `sql/` must return rows on the sample data. `scripts/make_sample_data.py` regenerates `sample_data/` and produces the same data every time.
+Tests use a fake HTTP server, DuckDB and local files, with no network access. Every query in `sql/` must return rows on the sample data.
+
+Optional emulator tests run the Snowflake sink on fakesnow and the Parquet sink on S3 and Azure Blob emulators in Docker:
+
+```bash
+pip install -e '.[dev,emulators]'
+pytest tests/test_snowflake_emulated.py
+DATA_API_DOCKER_TESTS=1 pytest tests/test_object_storage.py
+``` `scripts/make_sample_data.py` regenerates `sample_data/` and produces the same data every time.
 
 The Power BI template in [legacy/powerbi](legacy/powerbi) targets the previous version of this repository and is not maintained.
 

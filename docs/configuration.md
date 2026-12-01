@@ -20,8 +20,10 @@ Grant the credential only the scopes you use. Keep secrets in a secrets manager 
 
 | Variable | Default | Notes |
 |---|---|---|
-| `MOVEWORKS_DATA_API_SINK` | `duckdb` | `duckdb` or `snowflake` |
+| `MOVEWORKS_DATA_API_SINK` | `duckdb` | `duckdb`, `snowflake` or `parquet` |
 | `MOVEWORKS_DATA_API_DUCKDB_PATH` | `moveworks_data_api.duckdb` | DuckDB file |
+| `MOVEWORKS_DATA_API_LAKE_ROOT` | | Parquet sink: a local folder, or `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix` |
+| `MOVEWORKS_DATA_API_KEEP_RAW` | `true` for `parquet`, else `false` | Store each full API record as JSON in `_raw` |
 
 ### Snowflake
 
@@ -33,4 +35,23 @@ Install the extra: `pip install -e '.[snowflake]'`.
 | `SNOWFLAKE_PASSWORD`, or `SNOWFLAKE_AUTHENTICATOR`, or `SNOWFLAKE_PRIVATE_KEY_FILE` (with `SNOWFLAKE_PRIVATE_KEY_FILE_PWD`) | One of these |
 | `SNOWFLAKE_ROLE` | Optional |
 
-Users' names and emails are stored as returned. Interaction text (`detail.content`) and feedback comments are what users typed, so they can contain personal data too. Restrict access to the `users` and `interactions` tables in your database.
+### Parquet on object storage
+
+| Root | Credentials | Extra settings |
+|---|---|---|
+| `s3://` | The AWS credential chain: environment variables, shared profile, or instance or task role. DuckDB downloads its `httpfs` and `aws` extensions on first use | `MOVEWORKS_DATA_API_LAKE_S3_REGION`; `MOVEWORKS_DATA_API_LAKE_S3_ENDPOINT` for S3-compatible storage |
+| `gs://` | Google application default credentials. Install the extra: `pip install -e '.[gcs]'` | `MOVEWORKS_DATA_API_LAKE_GCS_PROJECT` |
+| `az://`, `abfs://` | `AZURE_STORAGE_CONNECTION_STRING`, or `AZURE_STORAGE_ACCOUNT_NAME` with the Azure default credential chain. Install the extra: `pip install -e '.[azure]'` | `MOVEWORKS_DATA_API_LAKE_AZURE_ACCOUNT_NAME` |
+
+## Personal data
+
+`users.first_name`, `last_name` and `email_addr` hold personal data. Interaction text (`detail.content`) and feedback comments are what users typed, so they can contain personal data too; the setting below does not change them. Restrict access to the `users` and `interactions` tables, or their lake folders.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MOVEWORKS_DATA_API_PII` | `keep` | `keep` stores them as returned. `hash` stores a salted SHA-256 hex digest. `drop` stores NULL. Applies to every sink, and to `_raw` |
+| `MOVEWORKS_DATA_API_PII_SALT` | | Required for `hash`. Keep it secret and keep it the same across runs, or the same person gets a different hash |
+
+The hash is `sha256(salt + value)` in lowercase hex. Emails are trimmed and lowercased first, so you can join to your HR data by hashing its emails the same way, for example `sha256('<salt>' || lower(trim(email)))` in DuckDB or `SHA2('<salt>' || LOWER(TRIM(email)), 256)` in Snowflake.
+
+Changing the mode affects rows written from then on. To change rows already stored, reload: delete the tables (or lake folder) and sync again; the API holds 30 days.

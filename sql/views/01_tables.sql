@@ -1,7 +1,9 @@
--- Flattened views over the raw tables (Snowflake dialect).
--- sql/views.sql and the use-case queries read only these views, so they run
--- unchanged on DuckDB and Snowflake. Raw JSON stays in the tables; add new
--- detail keys here without reloading.
+-- Flattened views over the loaded tables. One source for DuckDB and Snowflake:
+-- markers in double braces are rendered for the target database when views are
+-- applied (moveworks_data_api/views.py; `moveworks-data-api views --print` shows the result).
+--   text(detail, 'key')  a detail key as text
+--   json(detail, 'key')  a detail key as JSON, for arrays and objects
+-- Raw JSON stays in the tables. Add new detail keys here without reloading.
 
 CREATE OR REPLACE VIEW v_users AS
 SELECT
@@ -25,13 +27,13 @@ SELECT
     route,
     primary_domain,
     type,
-    detail:ticket_id::VARCHAR AS detail_ticket_id,
-    detail:campaign_id::VARCHAR AS detail_campaign_id,
-    detail:campaign_name::VARCHAR AS detail_campaign_name,
-    detail:usecase_id::VARCHAR AS detail_usecase_id,
-    detail:usecase_name::VARCHAR AS detail_usecase_name,
-    detail:channel_id::VARCHAR AS detail_channel_id,
-    detail:channel_name::VARCHAR AS detail_channel_name,
+    {{text(detail, 'ticket_id')}} AS detail_ticket_id,
+    {{text(detail, 'campaign_id')}} AS detail_campaign_id,
+    {{text(detail, 'campaign_name')}} AS detail_campaign_name,
+    {{text(detail, 'usecase_id')}} AS detail_usecase_id,
+    {{text(detail, 'usecase_name')}} AS detail_usecase_name,
+    {{text(detail, 'channel_id')}} AS detail_channel_id,
+    {{text(detail, 'channel_name')}} AS detail_channel_name,
     detail,
     created_time,
     last_updated_time
@@ -47,15 +49,15 @@ SELECT
     label,
     type,
     platform,
-    detail:content::VARCHAR AS detail_content,
-    detail:domain::VARCHAR AS detail_domain,
-    detail:entity::VARCHAR AS detail_entity,
-    detail:resource_id::VARCHAR AS detail_resource_id,
-    detail:type::VARCHAR AS detail_type,
-    detail:detail::VARCHAR AS detail_detail,
-    detail:platform_name::VARCHAR AS detail_platform_name,
-    detail:agent_id::VARCHAR AS detail_agent_id,
-    detail:agent_name::VARCHAR AS detail_agent_name,
+    {{text(detail, 'content')}} AS detail_content,
+    {{text(detail, 'domain')}} AS detail_domain,
+    {{text(detail, 'entity')}} AS detail_entity,
+    {{text(detail, 'resource_id')}} AS detail_resource_id,
+    {{text(detail, 'type')}} AS detail_type,
+    {{text(detail, 'detail')}} AS detail_detail,
+    {{text(detail, 'platform_name')}} AS detail_platform_name,
+    {{text(detail, 'agent_id')}} AS detail_agent_id,
+    {{text(detail, 'agent_name')}} AS detail_agent_name,
     detail,
     created_time,
     last_updated_time
@@ -97,13 +99,13 @@ SELECT
     user_id,
     cited,
     type,
-    detail:name::VARCHAR AS detail_name,
-    detail:url::VARCHAR AS detail_url,
-    detail:external_resource_id::VARCHAR AS detail_external_resource_id,
-    detail:domain::VARCHAR AS detail_domain,
-    detail:ticket_type::VARCHAR AS detail_ticket_type,
-    detail:source::VARCHAR AS detail_source,
-    detail:type::VARCHAR AS detail_type,
+    {{text(detail, 'name')}} AS detail_name,
+    {{text(detail, 'url')}} AS detail_url,
+    {{text(detail, 'external_resource_id')}} AS detail_external_resource_id,
+    {{text(detail, 'domain')}} AS detail_domain,
+    {{text(detail, 'ticket_type')}} AS detail_ticket_type,
+    {{text(detail, 'source')}} AS detail_source,
+    {{text(detail, 'type')}} AS detail_type,
     detail,
     created_time,
     last_updated_time
