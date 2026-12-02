@@ -388,7 +388,7 @@ class Generator:
             return "used"
         if roll < used + served_not_used:
             return "served_not_used"
-        return "not_served"
+        return "unsuccessful"
 
     def form(self, conv, user, shown_by, agent, when, label, form_name) -> None:
         # Form submissions point at the bot message that showed the form, not the user turn.
@@ -418,21 +418,21 @@ class Generator:
         if plugin == "Knowledge Base" and self.rng.random() < 0.2:
             plugin = "Enterprise Search"
         if plugin in ("Knowledge Base", "Enterprise Search"):
-            failed, reply = self.knowledge(conv, user, turn, plugin, topic, coverage, agent, t)
-            if failed and plugin == "Knowledge Base" and self.rng.random() < 0.3:
+            not_used, reply = self.knowledge(conv, user, turn, plugin, topic, coverage, agent, t)
+            if not_used and plugin == "Knowledge Base" and self.rng.random() < 0.3:
                 t += timedelta(seconds=4)
-                failed, reply = self.knowledge(
+                not_used, reply = self.knowledge(
                     conv, user, turn, "Enterprise Search", topic, coverage, agent, t
                 )
         else:
-            failed, reply = self.action(conv, user, turn, plugin, agent, t)
-        self.feedback(conv, user, turn, reply, agent, t + timedelta(seconds=40), failed)
+            not_used, reply = self.action(conv, user, turn, plugin, agent, t)
+        self.feedback(conv, user, turn, reply, agent, t + timedelta(seconds=40), not_used)
         return t + timedelta(seconds=self.rng.randint(30, 240))
 
     def knowledge(self, conv, user, turn, plugin, topic, coverage, agent, t) -> tuple[bool, dict]:
         articles = self.articles.get(topic, [])
         served = articles and self.rng.random() < coverage
-        call = self.plugin_call(turn, plugin, t, "used" if served else "not_served")
+        call = self.plugin_call(turn, plugin, t, "used" if served else "unsuccessful")
         if not served:
             text = "I could not find an answer to that. Would you like to file a ticket?"
             bot = self.bot(conv, user, t + timedelta(seconds=3), turn["id"], agent, text)
@@ -497,8 +497,10 @@ class Generator:
                 "I opened a ticket for you." if outcome == "used" else "Fill in the form to open a ticket."
             )
         elif plugin == "Start Live Agent Chat":
-            reply = "Connecting you with an agent." if outcome != "not_served" else "No agents are available."
-        elif outcome == "not_served":
+            reply = (
+                "Connecting you with an agent." if outcome != "unsuccessful" else "No agents are available."
+            )
+        elif outcome == "unsuccessful":
             reply = "Something went wrong while I was working on that."
         elif outcome == "served_not_used":
             reply = f"I can help with that using {plugin}. Confirm to continue."
@@ -552,9 +554,9 @@ class Generator:
             self.form(conv, user, bot, agent, t + timedelta(seconds=70), "handoff", name)
         return outcome != "used", bot
 
-    def feedback(self, conv, user, turn, reply, agent, t, failed: bool) -> None:
+    def feedback(self, conv, user, turn, reply, agent, t, not_used: bool) -> None:
         roll = self.rng.random()
-        unhelpful_rate = 0.65 if failed else 0.18
+        unhelpful_rate = 0.65 if not_used else 0.18
         if roll < 0.1:
             rating = "UNHELPFUL" if self.rng.random() < unhelpful_rate else "HELPFUL"
             detail = {"detail": rating}

@@ -1,8 +1,8 @@
 -- 05 Where to invest
 -- One ranked list of plugin and domain pairs by how much friction users hit.
---   impact_score = failed + 0.5 * incomplete + unhelpful + escalated
--- incomplete is weighted at half because many of those calls stopped on the
--- user (a confirmation or detail not given) rather than failing. unhelpful and
+--   impact_score = unsuccessful + 0.5 * served_not_used + unhelpful + escalated
+-- (plugin statuses as in v_plugin_calls.outcome). served_not_used is weighted at
+-- half because those plugins were still served to the user. unhelpful and
 -- escalated count distinct user questions that called the plugin and then got
 -- Unhelpful feedback (form or reaction), or a ticket or live agent form (the 04
 -- form names, plus in-chat ticket forms, linked through
@@ -54,8 +54,8 @@ scored AS (
         c.plugin_name,
         c.domain,
         COUNT(*) AS calls,
-        SUM(CASE WHEN c.outcome = 'failed' THEN 1 ELSE 0 END) AS failed,
-        SUM(CASE WHEN c.outcome = 'incomplete' THEN 1 ELSE 0 END) AS incomplete,
+        SUM(CASE WHEN c.outcome = 'unsuccessful' THEN 1 ELSE 0 END) AS unsuccessful,
+        SUM(CASE WHEN c.outcome = 'served_not_used' THEN 1 ELSE 0 END) AS served_not_used,
         COUNT(DISTINCT u.turn_id) AS unhelpful,
         COUNT(DISTINCT CASE WHEN x.plugin_name IS NULL THEN e.turn_id END) AS escalated
     FROM calls c
@@ -68,10 +68,10 @@ SELECT
     plugin_name,
     domain,
     calls,
-    failed,
-    incomplete,
+    unsuccessful,
+    served_not_used,
     unhelpful,
     escalated,
-    failed + 0.5 * incomplete + unhelpful + escalated AS impact_score
+    unsuccessful + 0.5 * served_not_used + unhelpful + escalated AS impact_score
 FROM scored
 ORDER BY impact_score DESC, calls DESC, plugin_name, domain;

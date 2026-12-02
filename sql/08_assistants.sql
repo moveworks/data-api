@@ -29,8 +29,8 @@ call_counts AS (
     SELECT
         interaction_id,
         COUNT(*) AS calls,
-        SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed,
-        SUM(CASE WHEN outcome = 'incomplete' THEN 1 ELSE 0 END) AS incomplete
+        SUM(CASE WHEN outcome = 'unsuccessful' THEN 1 ELSE 0 END) AS unsuccessful,
+        SUM(CASE WHEN outcome = 'served_not_used' THEN 1 ELSE 0 END) AS served_not_used
     FROM v_plugin_calls
     GROUP BY interaction_id
 ),
@@ -46,8 +46,8 @@ SELECT
     COUNT(*) AS user_turns,
     COUNT(DISTINCT t.user_id) AS active_users,
     COALESCE(SUM(c.calls), 0) AS plugin_calls,
-    COALESCE(SUM(c.failed), 0) AS failed,
-    COALESCE(SUM(c.incomplete), 0) AS incomplete,
+    COALESCE(SUM(c.unsuccessful), 0) AS unsuccessful,
+    COALESCE(SUM(c.served_not_used), 0) AS served_not_used,
     COUNT(DISTINCT u.turn_id) AS unhelpful_turns
 FROM turns t
 LEFT JOIN names n ON n.agent_key = t.agent_key

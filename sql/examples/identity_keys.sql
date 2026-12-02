@@ -3,6 +3,9 @@
 -- DuckDB. On Snowflake, replace the json_each join with:
 --   , LATERAL FLATTEN(input => u.external_ids) x
 -- and read x.value:connector_name::VARCHAR and x.value:external_id::VARCHAR.
+-- With MOVEWORKS_DATA_API_PII=hash, email_addr is sha256(salt || lower(trim(email))):
+-- hash your HR emails the same way to join on it. An external_id shaped like an email
+-- (an Okta or Entra UPN, for example) is hashed the same way under hash, and NULL under drop.
 
 SELECT
     u.id AS user_id,
